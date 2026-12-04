@@ -33,7 +33,7 @@ module.exports = async function e2e({ importer, store, getWin }) {
       assert.strictEqual(q.images.solution.length, 0, `solutions are not downloaded q${q.n}`);
       assert.ok(q.sources.question[0].includes(src.q), `right question image q${q.n}`);
       for (const f of q.images.question) assert.ok(fs.statSync(store.resolveImage(t.id, f)).size > 500, 'image file saved');
-      assert.ok(q.images.answerShot, `answer screenshot q${q.n}`);
+      assert.ok(!q.images.answerShot, `no options screenshot q${q.n}`);
     });
     const q2 = t.questions[1];
     assert.strictEqual(q2.type, 'Numeric'); assert.strictEqual(q2.correctAnswer, '13'); assert.strictEqual(q2.yourAnswer, '7');
@@ -75,6 +75,10 @@ module.exports = async function e2e({ importer, store, getWin }) {
     await shoot('#/', 'home');
     await shoot(`#/test/${t.id}`, 'overview');
     await shoot(`#/test/${t.id}/q/2`, 'question');
+    const timeBox = await win.webContents.executeJavaScript(`document.querySelector('.answers .box.time b').textContent`);
+    assert.strictEqual(timeBox, '1m 22s', 'time spent shown');
+    assert.strictEqual(await win.webContents.executeJavaScript(`!!document.querySelector('details.site')`), false, 'no options screenshot section');
+
     assert.strictEqual(await win.webContents.executeJavaScript(`!!document.getElementById('sol')`), false, 'no empty solution section');
     assert.strictEqual(await win.webContents.executeJavaScript(`document.querySelector('.answers .box:not(.mine) b').textContent`), '13', 'correct answer shown');
 
@@ -94,6 +98,22 @@ module.exports = async function e2e({ importer, store, getWin }) {
     clipboard.clear(); tpl[0].click();
     assert.ok(!clipboard.readImage().isEmpty(), 'right-click Copy image fills clipboard');
     console.log('✓ right-click Copy image works');
+    // Topic-wise: switch to chapters, click one, see only its questions, and Prev/Next stays inside it.
+    const js = (c) => win.webContents.executeJavaScript(c);
+    await js(`location.hash = '#/test/${t.id}'`); await sleep(700);
+    await js(`document.querySelector('#topicby [data-by="chapter"]').click()`); await sleep(700);
+    const rows = await js(`[...document.querySelectorAll('#topics tr[data-topic]')].map(r => r.dataset.topic)`);
+    assert.strictEqual(rows.length, 5, 'all chapters listed (not only weak ones)');
+    await js(`document.querySelector('#topics tr[data-topic="Physics chapter 1"]').click()`); await sleep(400);
+    const shown = await js(`[...document.querySelectorAll('#qgrid .qchip')].map(a => a.getAttribute('href').split('/q/')[1])`);
+    assert.deepStrictEqual(shown, ['1', '2'], 'only that chapter\'s questions');
+    fs.writeFileSync(path.join(out, 'overview-topic.png'), (await win.webContents.capturePage()).toPNG());
+    await js(`document.querySelector('#ftopic a.btn').click()`); await sleep(800);
+    assert.strictEqual(await js(`document.querySelector('.qnav .title').nextElementSibling.textContent`), '1 of 2', 'navigation limited to the chapter');
+    await js(`location.hash = '#/test/${t.id}'`); await sleep(600);
+    await js(`document.querySelector('#topics tr.sel').click()`); await sleep(300); // clear filter
+    await js(`document.querySelector('#topicby [data-by="topic"]').click()`); await sleep(600);
+    console.log('✓ topic-wise review and time spent checks passed');
     await shoot('#/revision', 'revision');
     await shoot('#/settings', 'settings');
 
@@ -137,7 +157,7 @@ module.exports = async function e2e({ importer, store, getWin }) {
     // Backup round trip
     const dump = store.exportAll();
     assert.strictEqual(dump.tests.length, 1);
-    assert.ok(Object.keys(dump.tests[0].images).length >= fixture.index.length * 2);
+    assert.ok(Object.keys(dump.tests[0].images).length >= fixture.index.length);
     console.log('✓ backup export ok');
 
     // Re-importing the same link updates the test and keeps notes + your images.

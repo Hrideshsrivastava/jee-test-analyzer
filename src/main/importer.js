@@ -180,7 +180,7 @@ class Importer {
         questionText: data.questionText,
         solutionText: data.solutionText,
         answerText: data.answerText,
-        images: { question: [], solution: [], answerShot: null, questionShot: null },
+        images: { question: [], solution: [], questionShot: null },
         sources: { question: data.questionImages.map((i) => i.src) },
         analysis: {},
       };
@@ -198,7 +198,7 @@ class Importer {
       };
       for (const [i, im] of data.questionImages.entries()) { const f = await grab(im.src, `q${chip.n}-${i}`); if (f) q.images.question.push(f); }
 
-      // Screenshot of the answer area (shows options / your answer exactly as the site shows it).
+      // Only if the question has no image (e.g. a text question): keep a picture of it.
       const shot = async (which, name) => {
         try {
           const rect = await this.exec(`__JTA__.blockRect(${JSON.stringify(which)})`);
@@ -211,7 +211,6 @@ class Importer {
           return file;
         } catch { return null; }
       };
-      q.images.answerShot = await shot('answer', `a${chip.n}`);
       if (!q.images.question.length) q.images.questionShot = await shot('question', `qs${chip.n}`);
 
       questions.push(q);

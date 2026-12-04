@@ -230,7 +230,10 @@ async function viewImport() {
 }
 
 // ---------------------------------------------------------------- test overview
-const gridFilter = { status: '', subject: '', unanalysed: false };
+const gridFilter = { status: '', subject: '', unanalysed: false, topic: '', topicBy: 'topic', testId: null };
+try { gridFilter.topicBy = localStorage.getItem('jta-topic-by') === 'chapter' ? 'chapter' : 'topic'; } catch {}
+// Group key for the topic-wise view: the topic shown on the test site, or the chapter.
+const topicOf = (q, by) => (by === 'chapter' ? q.chapter || 'No chapter' : q.topic || q.chapter || 'No topic');
 
 async function viewTest(id) {
   const t = await api.tests.get(id);
@@ -239,9 +242,14 @@ async function viewTest(id) {
   const c = counts(qs);
   const subjects = [...new Set(qs.map(subjectOf))];
   const bySubject = subjects.map((s) => ({ s, c: counts(qs.filter((q) => subjectOf(q) === s)) }));
-  const notCorrect = qs.filter((q) => statusOf(q) !== 'correct');
   const mistakes = tally(qs, (q) => q.analysis?.mistakes);
-  const weakTopics = tally(notCorrect, (q) => q.chapter || q.topic);
+  if (gridFilter.testId !== id) Object.assign(gridFilter, { status: '', subject: '', unanalysed: false, topic: '', testId: id });
+  const byTopic = (by) => {
+    const m = new Map();
+    for (const q of qs) { const k = topicOf(q, by); if (!m.has(k)) m.set(k, []); m.get(k).push(q); }
+    return [...m.entries()].map(([k, list]) => ({ k, c: counts(list) }))
+      .sort((a, b) => (b.c.total - b.c.correct) - (a.c.total - a.c.correct) || b.c.total - a.c.total || a.k.localeCompare(b.k));
+  };
   const tags = tally(qs, (q) => q.analysis?.tags);
   const unanalysed = qs.find((q) => !isAnalysed(q));
 
@@ -283,9 +291,10 @@ async function viewTest(id) {
 
     <div class="grid cols-2" style="margin-bottom:16px">
       <div class="card">
-        <h2 style="margin-bottom:12px">Weak chapters / topics</h2>
-        <p class="muted small" style="margin-top:-6px">Number of wrong or skipped questions per chapter or topic.</p>
-        ${barList(weakTopics.slice(0, 10), { empty: 'No topic info yet.' })}
+        <div class="row" style="margin-bottom:6px"><h2 class="grow">Topic-wise</h2>
+          <div class="seg" id="topicby"><button data-by="topic" class="${gridFilter.topicBy === 'topic' ? 'on' : ''}">Topic</button><button data-by="chapter" class="${gridFilter.topicBy === 'chapter' ? 'on' : ''}">Chapter</button></div></div>
+        <p class="muted small" style="margin:0 0 8px">Weakest first. Click a ${gridFilter.topicBy} to see all its questions.</p>
+        <div class="topic-table" id="topics"></div>
       </div>
       <div class="card">
         <h2 style="margin-bottom:8px">My reflection on this test</h2>
@@ -305,27 +314,55 @@ async function viewTest(id) {
         <select id="fsubject" style="width:auto"><option value="">All subjects</option>${subjects.map((s) => `<option ${gridFilter.subject === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
         <label class="row small"><input type="checkbox" id="funan" ${gridFilter.unanalysed ? 'checked' : ''}> Not analysed yet</label>
       </div>
+      <div id="ftopic"></div>
       <div id="qgrid"></div>
       <div class="legend" style="margin-top:12px">${STATUS_ORDER.filter((s) => c[s]).map((s) => `<span><i style="background:var(--${s})"></i>${STATUS[s].label}</span>`).join('')}<span><i style="background:var(--accent);border-radius:50%"></i>Analysed</span><span>★ Revisit</span></div>
     </div>`;
 
+  const renderTopics = () => {
+    const rows = byTopic(gridFilter.topicBy);
+    document.getElementById('topics').innerHTML = `<table class="data">
+      <thead><tr><th>${gridFilter.topicBy === 'chapter' ? 'Chapter' : 'Topic'}</th><th class="n">Qs</th><th class="n">✓</th><th class="n">✗</th><th class="n">Skip</th><th style="width:26%">Status</th></tr></thead>
+      <tbody>${rows.map(({ k, c: tc }) => `<tr class="click ${gridFilter.topic === k ? 'sel' : ''}" data-topic="${esc(k)}" tabindex="0">
+        <td>${esc(k)}</td><td class="n">${tc.total}</td><td class="n">${tc.correct}</td><td class="n">${tc.incorrect}</td><td class="n">${tc.skipped}</td><td>${statusBar(tc, k)}</td></tr>`).join('')}</tbody></table>`;
+  };
   const renderGrid = () => {
-    const f = (q) => (!gridFilter.status || statusOf(q) === gridFilter.status) && (!gridFilter.subject || subjectOf(q) === gridFilter.subject) && (!gridFilter.unanalysed || !isAnalysed(q));
+    const f = (q) => (!gridFilter.status || statusOf(q) === gridFilter.status) && (!gridFilter.subject || subjectOf(q) === gridFilter.subject) && (!gridFilter.unanalysed || !isAnalysed(q))
+      && (!gridFilter.topic || topicOf(q, gridFilter.topicBy) === gridFilter.topic);
+    document.getElementById('ftopic').innerHTML = gridFilter.topic
+      ? `<div class="row" style="margin:-4px 0 12px"><span class="chip on">${gridFilter.topicBy === 'chapter' ? 'Chapter' : 'Topic'}: ${esc(gridFilter.topic)} <span class="x" id="clrtopic" role="button" aria-label="Clear topic filter">✕</span></span>
+         ${(() => { const first = qs.find(f); return first ? `<a class="btn sm primary" href="#/test/${t.id}/q/${first.n}">Review these questions →</a>` : ''; })()}</div>` : '';
+    document.getElementById('clrtopic')?.addEventListener('click', () => { gridFilter.topic = ''; saveNav(); renderTopics(); renderGrid(); });
     const groups = subjects.map((s) => ({ s, list: qs.filter((q) => subjectOf(q) === s && f(q)) })).filter((g) => g.list.length);
     document.getElementById('qgrid').innerHTML = groups.length ? groups.map((g) => `
       <div class="qgroup">${subjects.length > 1 ? `<h3>${esc(g.s)}</h3>` : ''}
         <div class="qgrid">${g.list.map((q) => `<a class="qchip ${statusOf(q)}" href="#/test/${t.id}/q/${q.n}" title="Q${q.n} · ${STATUS[statusOf(q)].label}${q.topic ? ' · ' + esc(q.topic) : ''}">${q.n}${isAnalysed(q) ? '<span class="dot"></span>' : ''}${q.analysis?.revisit ? '<span class="star">★</span>' : ''}</a>`).join('')}</div>
       </div>`).join('') : '<p class="muted">No questions match these filters.</p>';
   };
+  const saveNav = () => sessionStorage.setItem('jta-nav-filter', JSON.stringify(gridFilter));
+  renderTopics();
   renderGrid();
-  sessionStorage.setItem('jta-nav-filter', JSON.stringify(gridFilter));
+  saveNav();
   const onF = () => {
     gridFilter.status = document.getElementById('fstatus').value;
     gridFilter.subject = document.getElementById('fsubject').value;
     gridFilter.unanalysed = document.getElementById('funan').checked;
-    sessionStorage.setItem('jta-nav-filter', JSON.stringify(gridFilter));
+    saveNav();
     renderGrid();
   };
+  const pickTopic = (k) => {
+    gridFilter.topic = gridFilter.topic === k ? '' : k;
+    saveNav(); renderTopics(); renderGrid();
+    if (gridFilter.topic) document.getElementById('ftopic').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  document.getElementById('topics').addEventListener('click', (e) => { const tr = e.target.closest('[data-topic]'); if (tr) pickTopic(tr.dataset.topic); });
+  document.getElementById('topics').addEventListener('keydown', (e) => { const tr = e.target.closest('[data-topic]'); if (tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pickTopic(tr.dataset.topic); } });
+  document.getElementById('topicby').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-by]'); if (!b || b.dataset.by === gridFilter.topicBy) return;
+    gridFilter.topicBy = b.dataset.by; gridFilter.topic = '';
+    try { localStorage.setItem('jta-topic-by', gridFilter.topicBy); } catch {}
+    route();
+  });
   ['fstatus', 'fsubject', 'funan'].forEach((x) => document.getElementById(x).addEventListener('change', onF));
   document.querySelectorAll('[data-rename]').forEach((b) => b.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -447,18 +484,23 @@ async function viewQuestion(id, nStr) {
 
   // Navigation honours the filter chosen on the overview page.
   let navF = {}; try { navF = JSON.parse(sessionStorage.getItem('jta-nav-filter') || '{}'); } catch {}
-  const pass = (x) => (!navF.status || statusOf(x) === navF.status) && (!navF.subject || subjectOf(x) === navF.subject);
+  if (navF.testId && navF.testId !== id) navF = {};
+  const pass = (x) => (!navF.status || statusOf(x) === navF.status) && (!navF.subject || subjectOf(x) === navF.subject)
+    && (!navF.topic || topicOf(x, navF.topicBy) === navF.topic);
   let list = t.questions.filter(pass);
   if (!list.includes(q)) list = t.questions;
   const idx = list.indexOf(q);
   const prev = list[idx - 1], next = list[idx + 1];
-  const filterLabel = [navF.status && STATUS[navF.status]?.label, navF.subject].filter(Boolean).join(' · ');
+  const filterLabel = [navF.status && STATUS[navF.status]?.label, navF.subject, navF.topic].filter(Boolean).join(' · ');
 
   const allChapters = new Set(); const allTopics = new Set(); const allTags = new Set(S.tags);
   t.questions.forEach((x) => { if (x.chapter) allChapters.add(x.chapter); if (x.topic) allTopics.add(x.topic); (x.analysis?.tags || []).forEach((g) => allTags.add(g)); });
   const st = statusOf(q);
   // Solutions are no longer imported (it slowed imports down); only tests imported earlier have them.
   const hasSol = !!(q.images.solution && q.images.solution.length);
+  const timed = t.questions.filter((x) => x.timeSec != null && x.timeSec > 0);
+  const avgTime = timed.length ? Math.round(timed.reduce((a2, x) => a2 + x.timeSec, 0) / timed.length) : 0;
+  const slow = avgTime && q.timeSec != null && q.timeSec > avgTime * 1.5;
 
   const qImgs = q.images.question.length
     ? q.images.question.map((f) => `<img class="qimg" src="${imgUrl(id, f)}" alt="Question ${q.n}">`).join('')
@@ -484,15 +526,14 @@ async function viewQuestion(id, nStr) {
           ${q.chapter ? `<span class="tag">${esc(q.chapter)}</span>` : ''}
           ${q.topic ? `<span class="tag">${esc(q.topic)}</span>` : ''}
           ${q.marks != null ? `<span class="tag">Marks: ${q.marks > 0 ? '+' : ''}${q.marks}</span>` : ''}
-          ${q.time ? `<span class="tag">Time: ${esc(q.time)}</span>` : ''}
           ${q.bookmarked ? '<span class="tag">Bookmarked on site</span>' : ''}
         </div>
         <div class="qimgs">${qImgs}</div>
         <div class="answers">
           <div class="box mine ${st}"><span class="muted small">Your answer</span><b>${esc(q.yourAnswer || (st === 'skipped' ? 'Not answered' : '—'))}</b></div>
           <div class="box"><span class="muted small">Correct answer</span><b>${esc(q.correctAnswer || '—')}</b></div>
+          <div class="box time ${slow ? 'slow' : ''}"><span class="muted small">Time spent</span><b>${q.timeSec != null ? fmtTime(q.timeSec) : esc(q.time || '—')}</b>${avgTime ? `<span class="muted small">${slow ? '⚠ ' : ''}Test average: ${fmtTime(avgTime)}</span>` : ''}</div>
         </div>
-        ${q.images.answerShot ? `<details class="site"><summary>Options / answer as shown on the test site</summary><img class="qimg" src="${imgUrl(id, q.images.answerShot)}" alt="Answer area for question ${q.n}"></details>` : ''}
         ${hasSol ? `<div class="solution ${showSolution ? '' : 'hidden'}" id="sol">
           <div class="row"><h2 class="grow">Solution</h2>${q.hasVideoSolution ? '<span class="tag">Video solution on site</span>' : ''}<button class="btn sm" id="togsol">${showSolution ? 'Hide' : 'Show'} solution <span class="kbd">S</span></button></div>
           <div class="sol-body" style="margin-top:12px">
@@ -691,13 +732,14 @@ async function viewQuestion(id, nStr) {
 }
 
 // ---------------------------------------------------------------- revision bank
-const revF = { test: '', subject: '', status: 'notcorrect', mistake: '', tag: '', revisit: false, q: '' };
+const revF = { test: '', subject: '', topic: '', status: 'notcorrect', mistake: '', tag: '', revisit: false, q: '' };
 async function viewRevision() {
   const tests = await api.tests.all();
   const items = tests.flatMap((t) => t.questions.map((q) => ({ t, q })));
   const subjects = [...new Set(items.map(({ q }) => subjectOf(q)))];
   const mistakes = [...new Set(items.flatMap(({ q }) => q.analysis?.mistakes || []))];
   const tags = [...new Set(items.flatMap(({ q }) => q.analysis?.tags || []))];
+  const topics = [...new Set(items.map(({ q }) => topicOf(q, 'topic')))].sort((x, y) => x.localeCompare(y));
   const opt = (v, cur, label = v) => `<option value="${esc(v)}" ${cur === v ? 'selected' : ''}>${esc(label)}</option>`;
 
   $view.innerHTML = `
@@ -709,6 +751,7 @@ async function viewRevision() {
     <div class="filters card">
       <label>Test<select id="r-test"><option value="">All tests</option>${tests.map((t) => opt(t.id, revF.test, t.name)).join('')}</select></label>
       <label>Subject<select id="r-subject"><option value="">All</option>${subjects.map((s) => opt(s, revF.subject)).join('')}</select></label>
+      <label>Topic<select id="r-topic"><option value="">All</option>${topics.map((x) => opt(x, revF.topic)).join('')}</select></label>
       <label>Status<select id="r-status">${opt('', revF.status, 'All')}${opt('notcorrect', revF.status, 'Wrong + skipped')}${STATUS_ORDER.map((s) => opt(s, revF.status, STATUS[s].label)).join('')}</select></label>
       <label>Mistake<select id="r-mistake"><option value="">Any</option>${mistakes.map((s) => opt(s, revF.mistake)).join('')}</select></label>
       <label>Tag<select id="r-tag"><option value="">Any</option>${tags.map((s) => opt(s, revF.tag)).join('')}</select></label>
@@ -724,6 +767,7 @@ async function viewRevision() {
       const s = statusOf(q), a = q.analysis || {};
       return (!revF.test || t.id === revF.test)
         && (!revF.subject || subjectOf(q) === revF.subject)
+        && (!revF.topic || topicOf(q, 'topic') === revF.topic)
         && (!revF.status || (revF.status === 'notcorrect' ? s !== 'correct' : s === revF.status))
         && (!revF.mistake || (a.mistakes || []).includes(revF.mistake))
         && (!revF.tag || (a.tags || []).includes(revF.tag))
@@ -745,7 +789,7 @@ async function viewRevision() {
   };
   draw();
   const bind = (elId, key, prop = 'value') => document.getElementById(elId).addEventListener(prop === 'checked' ? 'change' : 'input', (e) => { revF[key] = e.target[prop]; draw(); });
-  bind('r-test', 'test'); bind('r-subject', 'subject'); bind('r-status', 'status'); bind('r-mistake', 'mistake'); bind('r-tag', 'tag'); bind('r-q', 'q'); bind('r-revisit', 'revisit', 'checked');
+  bind('r-test', 'test'); bind('r-subject', 'subject'); bind('r-topic', 'topic'); bind('r-status', 'status'); bind('r-mistake', 'mistake'); bind('r-tag', 'tag'); bind('r-q', 'q'); bind('r-revisit', 'revisit', 'checked');
 }
 
 // ---------------------------------------------------------------- settings

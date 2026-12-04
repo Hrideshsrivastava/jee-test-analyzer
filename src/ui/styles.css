@@ -199,7 +199,8 @@ table.data tr.click:hover td { background: var(--surface-2); }
 .qmeta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
 .qimg { max-width: 100%; display: block; background: #fff; border-radius: 8px; }
 .qimgs > * + * { margin-top: 10px; }
-.answers { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 16px 0; }
+.answers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 16px 0; }
+.answers .box.time .muted { display: block; margin-top: 2px; }
 .answers .box { background: var(--surface-2); border-radius: 10px; padding: 10px 14px; }
 .answers .box b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
 .answers .box.mine.correct b { color: var(--correct-text); }
@@ -267,3 +268,10 @@ details.site summary { cursor: pointer; color: var(--text-2); font-size: 13px; m
 #update-banner { display: flex; align-items: center; gap: 12px; padding: 10px 24px; background: var(--accent-soft); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 #update-banner[hidden] { display: none; }
 #update-banner > span { flex: 1; }
+.answers .box.time.slow b { color: var(--incorrect-text); }
+
+/* ---------- topic-wise table ---------- */
+.topic-table { max-height: 340px; overflow: auto; }
+.topic-table thead th { position: sticky; top: 0; background: var(--surface); }
+table.data tr.sel td { background: var(--accent-soft); }
+table.data tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); font-weight: 600; }
