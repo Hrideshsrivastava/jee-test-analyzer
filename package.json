@@ -57,7 +57,8 @@
         "deb"
       ],
       "icon": "build/icon.png",
-      "category": "Education"
+      "category": "Education",
+      "maintainer": "JEE Test Analyzer <noreply@jee-test-analyzer.local>"
     },
     "publish": null
   },
