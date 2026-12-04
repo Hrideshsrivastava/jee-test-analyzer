@@ -1,9 +1,10 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, Menu, clipboard, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
 const { Store } = require('./store');
 const { Importer, logoutPlatform, redetect } = require('./importer');
+const updater = require('./updater');
 
 // Only one copy of the app at a time — clicking the shortcut again just focuses it.
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
@@ -31,6 +32,52 @@ function createWindow() {
   // Links inside the app open in the normal browser.
   mainWin.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   mainWin.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file:')) { e.preventDefault(); if (/^https?:/.test(url)) shell.openExternal(url); } });
+  mainWin.webContents.on('context-menu', (_e, params) => showContextMenu(mainWin, params));
+}
+
+// Local file behind a jta://img/<test>/<file> URL, or null.
+function imageFileFor(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'jta:') return null;
+    const [testId, file] = decodeURIComponent(u.pathname).replace(/^\//, '').split('/');
+    const p = store.resolveImage(testId, file);
+    return fs.existsSync(p) ? p : null;
+  } catch { return null; }
+}
+
+// Right-click menu: copy / save images, and normal copy-paste for text.
+function showContextMenu(win, params) {
+  const items = [];
+  if (params.mediaType === 'image' && params.srcURL) {
+    const file = imageFileFor(params.srcURL);
+    items.push({
+      label: 'Copy image',
+      click: () => {
+        const img = file ? nativeImage.createFromPath(file) : null;
+        if (img && !img.isEmpty()) clipboard.writeImage(img);
+        else win.webContents.copyImageAt(params.x, params.y);
+      },
+    });
+    if (file) {
+      items.push({
+        label: 'Save image as…',
+        click: async () => {
+          const r = await dialog.showSaveDialog(win, { defaultPath: path.basename(file), filters: [{ name: 'Image', extensions: [path.extname(file).slice(1) || 'png'] }] });
+          if (!r.canceled && r.filePath) fs.copyFileSync(file, r.filePath);
+        },
+      });
+    }
+  }
+  if (params.isEditable) {
+    if (items.length) items.push({ type: 'separator' });
+    items.push({ role: 'cut', enabled: params.editFlags.canCut }, { role: 'copy', enabled: params.editFlags.canCopy },
+      { role: 'paste', enabled: params.editFlags.canPaste }, { type: 'separator' }, { role: 'selectAll' });
+  } else if (params.selectionText && params.selectionText.trim()) {
+    if (items.length) items.push({ type: 'separator' });
+    items.push({ role: 'copy' });
+  }
+  if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
 }
 
 app.on('second-instance', () => { if (mainWin) { if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); } });
@@ -83,7 +130,14 @@ app.whenReady().then(() => {
     return store.importAll(JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8')));
   });
 
+  h('app:version', () => app.getVersion());
+  h('update:get', () => updater.getState());
+  h('update:check', () => updater.checkNow());
+  h('update:install', () => updater.installNow());
+  h('image:copy', (url) => { const f = imageFileFor(url); if (!f) return false; clipboard.writeImage(nativeImage.createFromPath(f)); return true; });
+
   createWindow();
+  if (!process.env.JTA_E2E) updater.init(send);
   if (process.env.JTA_E2E) mainWin.webContents.once('did-finish-load', () => require('../../test/e2e')({ importer, store, getWin: () => mainWin }));
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });

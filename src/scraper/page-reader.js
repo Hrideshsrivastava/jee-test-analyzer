@@ -197,7 +197,7 @@
       questionText,
       solutionText,
       answerText: clean(answerBlocks.map((b) => b.innerText).join('\n')).slice(0, 2000),
-      imagesReady: qImgs.length > 0 && [...qImgs, ...sImgs].every((i) => i.complete && i.naturalWidth > 0),
+      imagesReady: qImgs.length > 0 && qImgs.every((i) => i.complete && i.naturalWidth > 0),
       hasSolutionSection: !!solutionBlock,
       solutionReady: sImgs.length > 0 && sImgs.every((i) => i.complete && i.naturalWidth > 0),
     };

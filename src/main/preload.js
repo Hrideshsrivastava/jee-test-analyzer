@@ -15,6 +15,12 @@ contextBridge.exposeInMainWorld('api', {
     onProgress: (fn) => { const l = (_e, p) => fn(p); ipcRenderer.on('import:progress', l); return () => ipcRenderer.removeListener('import:progress', l); },
   },
   platformLogout: call('platform:logout'),
+  appVersion: call('app:version'),
+  copyImage: call('image:copy'),
+  updates: {
+    get: call('update:get'), check: call('update:check'), install: call('update:install'),
+    onState: (fn) => { const l = (_e, p) => fn(p); ipcRenderer.on('update:state', l); return () => ipcRenderer.removeListener('update:state', l); },
+  },
   data: { openFolder: call('data:openFolder'), path: call('data:path') },
   backup: { export: call('backup:export'), import: call('backup:import') },
 });

@@ -30,10 +30,9 @@ module.exports = async function e2e({ importer, store, getWin }) {
       assert.strictEqual(q.topic, 'Topic ' + src.n, `topic q${q.n}`);
       { const k = Math.ceil(src.n / 2); assert.strictEqual(q.chapter, ['Physics', 'Physics', 'Chemistry', 'Mathematics', 'Mathematics'][k - 1] + ' chapter ' + k, `chapter q${q.n}`); }
       assert.strictEqual(q.images.question.length, 1, `question image q${q.n}`);
-      assert.strictEqual(q.images.solution.length, 1, `solution image q${q.n}`);
+      assert.strictEqual(q.images.solution.length, 0, `solutions are not downloaded q${q.n}`);
       assert.ok(q.sources.question[0].includes(src.q), `right question image q${q.n}`);
-      assert.ok(q.sources.solution[0].includes(src.s), `right solution image q${q.n}`);
-      for (const f of [...q.images.question, ...q.images.solution]) assert.ok(fs.statSync(store.resolveImage(t.id, f)).size > 500, 'image file saved');
+      for (const f of q.images.question) assert.ok(fs.statSync(store.resolveImage(t.id, f)).size > 500, 'image file saved');
       assert.ok(q.images.answerShot, `answer screenshot q${q.n}`);
     });
     const q2 = t.questions[1];
@@ -76,9 +75,25 @@ module.exports = async function e2e({ importer, store, getWin }) {
     await shoot('#/', 'home');
     await shoot(`#/test/${t.id}`, 'overview');
     await shoot(`#/test/${t.id}/q/2`, 'question');
-    await win.webContents.executeJavaScript(`document.getElementById('togsol').click()`);
-    await sleep(300);
-    fs.writeFileSync(path.join(out, 'question-solution.png'), (await win.webContents.capturePage()).toPNG());
+    assert.strictEqual(await win.webContents.executeJavaScript(`!!document.getElementById('sol')`), false, 'no empty solution section');
+    assert.strictEqual(await win.webContents.executeJavaScript(`document.querySelector('.answers .box:not(.mine) b').textContent`), '13', 'correct answer shown');
+
+    // Right-click "Copy image" puts the real image file on the clipboard.
+    const { clipboard } = require('electron');
+    clipboard.clear();
+    const qsrc = await win.webContents.executeJavaScript(`document.querySelector('.qimgs img').src`);
+    assert.ok(await win.webContents.executeJavaScript(`window.api.copyImage(${JSON.stringify(qsrc)})`), 'copy image ok');
+    const clip = clipboard.readImage();
+    assert.ok(!clip.isEmpty() && clip.getSize().width === 760, 'image on clipboard');
+    const { Menu } = require('electron');
+    const origBuild = Menu.buildFromTemplate; let tpl = null;
+    Menu.buildFromTemplate = (t) => { tpl = t; return { popup() {} }; };
+    win.webContents.emit('context-menu', {}, { mediaType: 'image', srcURL: qsrc, x: 5, y: 5, isEditable: false, selectionText: '', editFlags: {} });
+    Menu.buildFromTemplate = origBuild;
+    assert.deepStrictEqual(tpl.map((i) => i.label), ['Copy image', 'Save image as…'], 'right-click menu on images');
+    clipboard.clear(); tpl[0].click();
+    assert.ok(!clipboard.readImage().isEmpty(), 'right-click Copy image fills clipboard');
+    console.log('✓ right-click Copy image works');
     await shoot('#/revision', 'revision');
     await shoot('#/settings', 'settings');
 
@@ -138,7 +153,6 @@ module.exports = async function e2e({ importer, store, getWin }) {
     assert.strictEqual(q2b.analysis.notes, 'Sign error while integrating.', 'notes kept');
     assert.strictEqual(q2b.analysis.attachments.length, 1, 'image kept');
     assert.ok(fs.existsSync(store.resolveImage(t2.id, q2b.analysis.attachments[0].file)), 'image file moved');
-    assert.ok(t2.questions.every((q) => q.images.solution.length === 1), 'all solutions downloaded on re-import');
     console.log('✓ re-import keeps notes and images');
     console.log('Screenshots in', out);
   } catch (e) {

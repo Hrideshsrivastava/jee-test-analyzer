@@ -3,12 +3,16 @@
 A desktop app for JEE students to analyse their online test papers question by question.
 
 Paste the link to a test's **Solutions** page. The app opens it, clicks through every question,
-and saves the question image, the solution image, your answer, the correct answer, the
-status (correct / incorrect / skipped), marks, time and topic **on your computer**. Then you
-go through each question and record what went wrong.
+and saves the question image, your answer, the correct answer, the status
+(correct / incorrect / skipped), marks, time and topic **on your computer**. Then you go
+through each question and record what went wrong.
 
-- **One question at a time.** Each question is shown on its own, with your answer next to the correct one. The solution stays hidden until you press **S**, so you can try the question again first.
+Solution images are not imported, because waiting for them made imports much slower. The
+correct answer from the page is always saved.
+
+- **One question at a time.** Each question is shown on its own, with your answer next to the correct one.
 - **Your own images per question:** paste screenshots with Ctrl+V, drag in photos of your rough work, or pick image files. Each image gets its own note, and you can click it to view full size.
+- **Copy any image:** right-click a question image or one of your own images and choose **Copy image** to paste it into notes, WhatsApp or a doc, or **Save image as…** to save it.
 - **What went wrong:** mistake types (concept gap, silly mistake, calculation error, time pressure, …), how sure you were, difficulty, tags, free-text notes, a key takeaway, a "revisit" star, and whether you re-solved it on your own.
 - **Test overview:** score, accuracy, time spent, a subject-wise table, why marks were lost, and your weakest chapters.
 - **Revision bank:** every question from every test, filtered by subject, status, mistake type, tag, or the revisit star, plus a text search.
@@ -20,15 +24,26 @@ Built with Electron. The interface is plain HTML, CSS and JavaScript with no fra
 
 ## For students: install it
 
-Download the installer for your computer from the project's **Releases** / **Actions → Build installers** artifacts:
+Download the installer for your computer from the
+[latest release](https://github.com/Hrideshsrivastava/jee-test-analyzer/releases/latest):
 
 | Computer | File | What happens |
 |---|---|---|
-| Windows | `JEE Test Analyzer Setup x.y.z.exe` | Installs and puts a **desktop shortcut** + Start-menu entry |
-| macOS | `JEE Test Analyzer-x.y.z.dmg` | Drag to Applications |
-| Linux | `.AppImage` or `.deb` | Run the AppImage or install the deb |
+| Windows | `JEE-Test-Analyzer-Setup-x.y.z.exe` | Installs and puts a **desktop shortcut** + Start-menu entry. **Updates itself.** |
+| macOS | `JEE-Test-Analyzer-x.y.z-*.dmg` | Drag to Applications. Update by downloading the new version. |
+| Linux | `.AppImage` (updates itself) or `.deb` | Run the AppImage or install the deb |
 
 Double-click **JEE Test Analyzer**. No servers or terminals are needed.
+
+### Updates
+
+On Windows and with the Linux AppImage, the app checks for a new version when it starts and every
+few hours, and downloads it in the background. When it's ready, a bar at the top says
+**Restart now**. If you just close the app, the update installs then. Your tests, notes and
+images are never touched. **Settings → About & updates** shows your version and has a
+**Check for updates** button.
+
+> Version 1.x had no auto-update. If you have 1.x, install 2.0.0 once by hand; updates are automatic from then on.
 
 > The app isn't code-signed, so Windows SmartScreen may say "unknown publisher". Click **More info → Run anyway**.
 > On macOS, right-click the app and choose **Open** the first time.
@@ -64,7 +79,6 @@ custom number ranges.
 | Key | Action |
 |---|---|
 | ← / → | Previous / next question (follows the filter chosen on the overview) |
-| S | Show / hide the solution |
 
 ## Where is my data?
 
@@ -83,7 +97,8 @@ Set the `JTA_DATA_DIR` environment variable to use another folder (for example a
 
 ```
 src/
-  main/main.js         app window, local image protocol (jta://), IPC
+  main/main.js         app window, local image protocol (jta://), right-click menu, IPC
+  main/updater.js      automatic updates from GitHub Releases
   main/importer.js     opens the link in a logged-in window, clicks each question, saves it
   main/subjects.js     finds subject/chapter/topic in the JSON the test page loads
   main/store.js        JSON + image file storage, backup export/import
@@ -113,7 +128,28 @@ npm run dist
 
 `npm run dist` builds an installer for the current OS into `dist/`. Building a Windows installer
 from Linux needs Wine, so let the GitHub Actions workflow (`.github/workflows/build.yml`)
-build all three: run it from the Actions tab, or push a tag like `v1.0.0`.
+build all three.
+
+### Releasing an update
+
+1. Raise `version` in `package.json` (e.g. `2.0.0` → `2.0.1`) and commit.
+2. Tag that commit with the same version and push the tag:
+
+```bash
+git tag v2.0.1
+```
+
+```bash
+git push origin v2.0.1
+```
+
+The workflow runs the tests, builds Windows, macOS and Linux, and publishes a GitHub Release with
+all installers and the `latest*.yml` files. Installed apps pick it up within a few hours, or
+immediately with **Check for updates**. The workflow refuses to build if the tag and the
+`package.json` version don't match.
+
+Running the workflow by hand from the Actions tab builds the installers as artifacts without
+releasing them.
 
 ### If the test website changes its layout
 

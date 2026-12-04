@@ -1,7 +1,7 @@
 {
   "name": "jee-test-analyzer",
   "productName": "JEE Test Analyzer",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Desktop app to import online test solutions and analyse every question: mistakes, tags, notes, subject-wise stats.",
   "main": "src/main/main.js",
   "scripts": {
@@ -42,14 +42,17 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": "always",
       "createStartMenuShortcut": true,
-      "shortcutName": "JEE Test Analyzer"
+      "shortcutName": "JEE Test Analyzer",
+      "artifactName": "JEE-Test-Analyzer-Setup-${version}.${ext}"
     },
     "mac": {
       "target": [
-        "dmg"
+        "dmg",
+        "zip"
       ],
       "icon": "build/icon.png",
-      "category": "public.app-category.education"
+      "category": "public.app-category.education",
+      "artifactName": "JEE-Test-Analyzer-${version}-${arch}.${ext}"
     },
     "linux": {
       "target": [
@@ -58,14 +61,29 @@
       ],
       "icon": "build/icon.png",
       "category": "Education",
-      "maintainer": "JEE Test Analyzer <noreply@jee-test-analyzer.local>"
+      "maintainer": "JEE Test Analyzer <noreply@jee-test-analyzer.local>",
+      "artifactName": "JEE-Test-Analyzer-${version}-${arch}.${ext}"
     },
-    "publish": null
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Hrideshsrivastava",
+        "repo": "jee-test-analyzer",
+        "releaseType": "release"
+      }
+    ]
   },
   "author": {
     "name": "JEE Test Analyzer"
   },
   "engines": {
     "node": ">=24"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Hrideshsrivastava/jee-test-analyzer.git"
   }
 }

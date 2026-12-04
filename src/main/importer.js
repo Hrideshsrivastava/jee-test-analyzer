@@ -1,5 +1,7 @@
 // Opens the test link in a built-in browser window (with its own saved login),
 // waits for the solutions page, clicks through every question and saves it locally.
+// Solution images are intentionally NOT downloaded (they slowed imports down a lot);
+// the correct answer shown on the page is saved instead.
 const { BrowserWindow, session } = require('electron');
 const fs = require('fs');
 const path = require('path');
@@ -152,22 +154,6 @@ class Importer {
         const textOnly = !data.questionImages.length && data.questionText && elapsed > 2500;
         if (data.imagesReady || textOnly || elapsed > 15000) { prevSig = sig; break; }
       }
-      // The solution often loads after the question (separate request / lazy on scroll):
-      // scroll to it and wait up to ~8s for its images.
-      if (data && data.number === chip.n && !data.solutionReady) {
-        const s0 = Date.now();
-        while (Date.now() - s0 < 8000) {
-          await this.exec('__JTA__.revealSolution()').catch(() => {});
-          await sleep(300);
-          const d2 = await this.exec('__JTA__.read()').catch(() => null);
-          if (!d2 || d2.number !== chip.n) continue;
-          data = d2;
-          if (d2.solutionReady) break;
-          // A solution section with text but no image: give it 3s, then accept.
-          if (d2.hasSolutionSection && d2.solutionText && Date.now() - s0 > 3000) break;
-        }
-        if (!data.solutionImages.length && !data.solutionText) this.log(`Question ${chip.n}: no solution found on the page.`);
-      }
       if (!data || data.number !== chip.n) {
         this.log(`Question ${chip.n}: could not open it, skipping.`);
         continue;
@@ -195,7 +181,7 @@ class Importer {
         solutionText: data.solutionText,
         answerText: data.answerText,
         images: { question: [], solution: [], answerShot: null, questionShot: null },
-        sources: { question: data.questionImages.map((i) => i.src), solution: data.solutionImages.map((i) => i.src) },
+        sources: { question: data.questionImages.map((i) => i.src) },
         analysis: {},
       };
 
@@ -211,7 +197,6 @@ class Importer {
         } catch (e) { this.log(`Question ${chip.n}: image download failed (${e.message})`); return null; }
       };
       for (const [i, im] of data.questionImages.entries()) { const f = await grab(im.src, `q${chip.n}-${i}`); if (f) q.images.question.push(f); }
-      for (const [i, im] of data.solutionImages.entries()) { const f = await grab(im.src, `s${chip.n}-${i}`); if (f) q.images.solution.push(f); }
 
       // Screenshot of the answer area (shows options / your answer exactly as the site shows it).
       const shot = async (which, name) => {
@@ -284,8 +269,6 @@ class Importer {
     } else {
       this.store.saveTest(test);
     }
-    const missingSol = questions.filter((q) => !q.images.solution.length && !q.solutionText).length;
-    if (missingSol) this.log(`${missingSol} question(s) had no solution on the page.`);
     this.log(`Done! Imported ${questions.length} questions.`, { phase: 'done', id });
     return { id, count: questions.length };
   }

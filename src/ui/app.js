@@ -457,6 +457,8 @@ async function viewQuestion(id, nStr) {
   const allChapters = new Set(); const allTopics = new Set(); const allTags = new Set(S.tags);
   t.questions.forEach((x) => { if (x.chapter) allChapters.add(x.chapter); if (x.topic) allTopics.add(x.topic); (x.analysis?.tags || []).forEach((g) => allTags.add(g)); });
   const st = statusOf(q);
+  // Solutions are no longer imported (it slowed imports down); only tests imported earlier have them.
+  const hasSol = !!(q.images.solution && q.images.solution.length);
 
   const qImgs = q.images.question.length
     ? q.images.question.map((f) => `<img class="qimg" src="${imgUrl(id, f)}" alt="Question ${q.n}">`).join('')
@@ -491,14 +493,12 @@ async function viewQuestion(id, nStr) {
           <div class="box"><span class="muted small">Correct answer</span><b>${esc(q.correctAnswer || '—')}</b></div>
         </div>
         ${q.images.answerShot ? `<details class="site"><summary>Options / answer as shown on the test site</summary><img class="qimg" src="${imgUrl(id, q.images.answerShot)}" alt="Answer area for question ${q.n}"></details>` : ''}
-        <div class="solution ${showSolution ? '' : 'hidden'}" id="sol">
+        ${hasSol ? `<div class="solution ${showSolution ? '' : 'hidden'}" id="sol">
           <div class="row"><h2 class="grow">Solution</h2>${q.hasVideoSolution ? '<span class="tag">Video solution on site</span>' : ''}<button class="btn sm" id="togsol">${showSolution ? 'Hide' : 'Show'} solution <span class="kbd">S</span></button></div>
           <div class="sol-body" style="margin-top:12px">
             ${q.images.solution.map((f) => `<img class="qimg" src="${imgUrl(id, f)}" alt="Solution ${q.n}">`).join('')}
-            ${q.solutionText ? `<p>${esc(q.solutionText)}</p>` : ''}
-            ${!q.images.solution.length && !q.solutionText ? '<p class="muted">No solution was saved for this question.</p>' : ''}
           </div>
-        </div>
+        </div>` : ''}
       </div>
 
       <div class="card" id="attach-card">
@@ -613,11 +613,12 @@ async function viewQuestion(id, nStr) {
   });
 
   const toggleSol = () => {
+    if (!hasSol) return;
     showSolution = !showSolution; localStorage.setItem('jta-show-solution', showSolution ? '1' : '0');
     document.getElementById('sol').classList.toggle('hidden', !showSolution);
     document.getElementById('togsol').innerHTML = `${showSolution ? 'Hide' : 'Show'} solution <span class="kbd">S</span>`;
   };
-  document.getElementById('togsol').addEventListener('click', toggleSol);
+  document.getElementById('togsol')?.addEventListener('click', toggleSol);
 
   document.getElementById('done').addEventListener('click', async () => {
     set({ analysis: { done: true } }); await flush();
@@ -764,6 +765,17 @@ async function viewSettings() {
       ${listEditor('tags', 'Suggested tags', 'Quick suggestions when tagging a question. You can still type any new tag.')}
       ${listEditor('subjects', 'Subjects', 'Used for suggestions and the "Assign subjects" tool.')}
       <div class="card">
+        <h2>About &amp; updates</h2>
+        <p style="margin:8px 0 4px">JEE Test Analyzer <b>v${esc(UPDATE?.current || await api.appVersion())}</b></p>
+        <p class="muted small" id="upd-status">${esc(updateText(UPDATE))}</p>
+        <div class="row" style="margin-top:8px">
+          <button class="btn" id="upd-check">Check for updates</button>
+          ${UPDATE?.status === 'ready' ? '<button class="btn primary" id="upd-now">Restart &amp; update</button>' : ''}
+          <a class="btn ghost" href="https://github.com/Hrideshsrivastava/jee-test-analyzer/releases" target="_blank">All releases</a>
+        </div>
+        <p class="muted small" style="margin-top:10px">The app checks for updates when it starts and every few hours, downloads them in the background, and installs them when you restart. Your data is never touched by updates.</p>
+      </div>
+      <div class="card">
         <h2>Your data</h2>
         <p class="muted small">Everything is stored on this computer only:<br><code>${esc(dataPath)}</code></p>
         <div class="row" style="margin-top:10px">
@@ -787,6 +799,8 @@ async function viewSettings() {
       if (v && !SETTINGS[k].includes(v)) { await saveSettings({ ...SETTINGS, [k]: [...SETTINGS[k], v] }); route(); }
     }
   }
+  document.getElementById('upd-check').addEventListener('click', async () => { UPDATE = { ...(UPDATE || {}), ...(await api.updates.check()) }; renderUpdateBanner(); });
+  document.getElementById('upd-now')?.addEventListener('click', () => api.updates.install());
   document.getElementById('exp').addEventListener('click', async () => { const p = await api.backup.export(); if (p) toast('Backup saved'); });
   document.getElementById('imp').addEventListener('click', async () => {
     try { const r = await api.backup.import(); if (r) { SETTINGS = null; toast(`Imported ${r.added} test(s)${r.skipped ? `, ${r.skipped} already existed` : ''}`); } }
@@ -796,5 +810,34 @@ async function viewSettings() {
   document.getElementById('logout').addEventListener('click', async () => { await api.platformLogout(); toast('Logged out of the test website'); });
   return () => $view.removeEventListener('click', onClick);
 }
+
+// ---------------------------------------------------------------- updates
+let UPDATE = null;
+function renderUpdateBanner() {
+  const b = document.getElementById('update-banner');
+  const u = UPDATE;
+  if (u && u.status === 'ready') {
+    b.hidden = false;
+    b.innerHTML = `<span><b>Version ${esc(u.version)} is ready.</b> Restart the app to finish updating. Your tests and notes are kept.</span>
+      <button class="btn sm primary" id="upd-restart">Restart now</button><button class="btn sm ghost" id="upd-later">Later</button>`;
+    b.querySelector('#upd-restart').addEventListener('click', () => api.updates.install());
+    b.querySelector('#upd-later').addEventListener('click', () => { b.hidden = true; });
+  } else if (u && u.status === 'downloading') {
+    b.hidden = false;
+    b.innerHTML = `<span class="muted">Downloading update ${esc(u.version || '')}… ${u.progress || 0}%</span>`;
+  } else b.hidden = true;
+  const st = document.getElementById('upd-status');
+  if (st) st.textContent = updateText(u);
+}
+function updateText(u) {
+  if (!u) return '';
+  return {
+    idle: 'Not checked yet.', checking: 'Checking for updates…', latest: 'You have the latest version.',
+    downloading: `Downloading version ${u.version || ''}… ${u.progress || 0}%`, ready: `Version ${u.version} downloaded. Restart the app to install it.`,
+    error: `Could not check for updates: ${u.error || 'unknown error'}`, unsupported: u.error || 'Automatic updates are not available here.',
+  }[u.status] || '';
+}
+api.updates.get().then((u) => { UPDATE = u; renderUpdateBanner(); });
+api.updates.onState((u) => { UPDATE = { ...(UPDATE || {}), ...u }; renderUpdateBanner(); });
 
 route();
