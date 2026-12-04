@@ -26,9 +26,9 @@ module.exports = async function e2e({ importer, store, getWin }) {
       const q = t.questions[i];
       assert.strictEqual(q.n, src.n);
       assert.strictEqual(q.status, fixture.STATUSES[i].toLowerCase(), `status q${q.n}`);
-      assert.strictEqual(q.subject, src.subject, `subject q${q.n}`);
+      assert.strictEqual(q.subject, src.subject === 'Mathematics' ? 'Subject 1' : src.subject, `subject q${q.n}`);
       assert.strictEqual(q.topic, 'Topic ' + src.n, `topic q${q.n}`);
-      assert.ok(q.chapter && q.chapter.startsWith(src.subject), `chapter q${q.n}`);
+      { const k = Math.ceil(src.n / 2); assert.strictEqual(q.chapter, ['Physics', 'Physics', 'Chemistry', 'Mathematics', 'Mathematics'][k - 1] + ' chapter ' + k, `chapter q${q.n}`); }
       assert.strictEqual(q.images.question.length, 1, `question image q${q.n}`);
       assert.strictEqual(q.images.solution.length, 1, `solution image q${q.n}`);
       assert.ok(q.sources.question[0].includes(src.q), `right question image q${q.n}`);
@@ -41,7 +41,24 @@ module.exports = async function e2e({ importer, store, getWin }) {
     assert.strictEqual(q2.marks, -1); assert.strictEqual(q2.timeSec, 82); assert.strictEqual(q2.bookmarked, true);
     assert.strictEqual(t.questions[0].marks, 4); assert.strictEqual(t.questions[0].yourAnswer, 'B');
     assert.strictEqual(t.questions[2].yourAnswer, null);
-    console.log('✓ import checks passed');
+    assert.ok(t.questions.every((q) => !/^[a-z0-9]{16,}$/i.test(q.subject || '') && !/^[a-z0-9]{16,}$/i.test(q.chapter || '')), 'no raw IDs shown as names');
+    console.log('✓ import checks passed (IDs resolved to names, unnamed subject → "Subject 1")');
+
+    // An older import that stored raw IDs gets fixed by "Re-detect subjects".
+    const broken = store.getTest(t.id);
+    broken.name = 'vp-enable-detail-test-analysis-api';
+    broken.questions.forEach((q) => { q.subject = 'natiib53w0iv3j8pm56b6fnz0'; q.chapter = 'ngmud68fyutj31af6pvkbq11n'; });
+    broken.questions[0].subject = 'Physics (my edit)';
+    store.saveTest(broken);
+    const { redetect } = require('../src/main/importer');
+    const rr = redetect(store, t.id);
+    const fixed = store.getTest(t.id);
+    assert.strictEqual(fixed.name, 'Fixture AITS Mock Test 1', 'test name repaired');
+    assert.strictEqual(fixed.questions[0].subject, 'Physics (my edit)', 'user edits kept');
+    assert.strictEqual(fixed.questions[3].subject, 'Chemistry'); assert.strictEqual(fixed.questions[8].subject, 'Subject 1');
+    assert.ok(fixed.questions.every((q) => q.chapter && /chapter/.test(q.chapter)), 'chapters repaired');
+    fixed.questions[0].subject = 'Physics'; store.saveTest(fixed);
+    console.log(`✓ re-detect checks passed (${rr.subjects}/${rr.total} subjects, ${rr.chapters} chapters)`);
 
     // Add some analysis so the screenshots show real content.
     store.updateQuestion(t.id, 2, { analysis: { mistakes: ['Calculation error', 'Time pressure'], tags: ['Revise'], notes: 'Sign error while integrating.', confidence: '50-50', revisit: true, done: true } });
@@ -107,6 +124,22 @@ module.exports = async function e2e({ importer, store, getWin }) {
     assert.strictEqual(dump.tests.length, 1);
     assert.ok(Object.keys(dump.tests[0].images).length >= fixture.index.length * 2);
     console.log('✓ backup export ok');
+
+    // Re-importing the same link updates the test and keeps notes + your images.
+    store.addAttachment(t.id, 2, { data: fs.readFileSync(path.join(__dirname, 'fixture', 'img', fixture.index[0].q + '.png')).toString('base64'), mime: 'image/png', caption: 'kept?' });
+    const before = store.getTest(t.id);
+    before.name = 'My renamed test'; before.notes = 'reflection'; store.saveTest(before);
+    const r2 = await importer.run('http://127.0.0.1:4567/solutions');
+    const all = store.listTests();
+    assert.strictEqual(all.length, 1, 'no duplicate test after re-import');
+    const t2 = store.getTest(r2.id);
+    assert.strictEqual(t2.name, 'My renamed test'); assert.strictEqual(t2.notes, 'reflection');
+    const q2b = t2.questions[1];
+    assert.strictEqual(q2b.analysis.notes, 'Sign error while integrating.', 'notes kept');
+    assert.strictEqual(q2b.analysis.attachments.length, 1, 'image kept');
+    assert.ok(fs.existsSync(store.resolveImage(t2.id, q2b.analysis.attachments[0].file)), 'image file moved');
+    assert.ok(t2.questions.every((q) => q.images.solution.length === 1), 'all solutions downloaded on re-import');
+    console.log('✓ re-import keeps notes and images');
     console.log('Screenshots in', out);
   } catch (e) {
     console.error('✗ E2E FAILED:', e);

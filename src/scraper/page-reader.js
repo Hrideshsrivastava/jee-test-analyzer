@@ -133,11 +133,16 @@
     const bookmarkBtn = root.querySelector('button[aria-label="Bookmark"]');
 
     const qImgs = [...root.querySelectorAll('img[alt^="Question" i]')];
-    const sImgs = [...root.querySelectorAll('img[alt^="Solution" i]')];
+    const qImgSet = new Set(qImgs);
+    let sImgs = [...root.querySelectorAll('img[alt^="Solution" i], img[alt*="solution" i]')].filter((i) => !qImgSet.has(i));
 
     // Blocks (direct children of the content root)
     const solHeading = [...root.querySelectorAll('h1,h2,h3,h4')].find((h) => /^solution$/i.test(clean(h.textContent)));
     const solutionBlock = solHeading ? topChild(solHeading, root) : (sImgs[0] ? topChild(sImgs[0], root) : null);
+    // Any image inside the solution area counts, whatever its alt text.
+    if (solutionBlock) sImgs = [...new Set([...sImgs, ...[...solutionBlock.querySelectorAll('img')].filter((i) => !qImgSet.has(i) && !i.closest('button'))])];
+    // Make lazy images load now instead of waiting to be scrolled to.
+    [...qImgs, ...sImgs].forEach((i) => { if (i.loading === 'lazy') i.loading = 'eager'; });
     const questionBlock = qImgs[0] ? topChild(qImgs[0], root) : (header ? header.nextElementSibling : null);
     const statusEl = root.querySelector('#solution-status-result');
     const statusBlock = statusEl ? topChild(statusEl, root) : null;
@@ -193,6 +198,8 @@
       solutionText,
       answerText: clean(answerBlocks.map((b) => b.innerText).join('\n')).slice(0, 2000),
       imagesReady: qImgs.length > 0 && [...qImgs, ...sImgs].every((i) => i.complete && i.naturalWidth > 0),
+      hasSolutionSection: !!solutionBlock,
+      solutionReady: sImgs.length > 0 && sImgs.every((i) => i.complete && i.naturalWidth > 0),
     };
   }
 
@@ -232,5 +239,15 @@
     };
   }
 
-  window.__JTA__ = { chips, tabCounts, selectAllTab, goTo, read, blockRect, pageInfo };
+  // Scroll the question panel (and page) to the bottom so lazily rendered solutions appear.
+  function revealSolution() {
+    const sec = document.querySelector('#questionDescriptionSection');
+    if (sec) sec.scrollTop = sec.scrollHeight;
+    window.scrollTo(0, document.body.scrollHeight);
+    const solBtn = [...document.querySelectorAll('#questionDescriptionSection button')].find((b) => /^(show|view)\s+(text\s+)?solution$/i.test(clean(b.textContent)));
+    if (solBtn) solBtn.click();
+    return true;
+  }
+
+  window.__JTA__ = { chips, tabCounts, selectAllTab, goTo, read, blockRect, pageInfo, revealSolution };
 })();

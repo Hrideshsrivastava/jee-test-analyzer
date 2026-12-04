@@ -3,7 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
 const { Store } = require('./store');
-const { Importer, logoutPlatform } = require('./importer');
+const { Importer, logoutPlatform, redetect } = require('./importer');
 
 // Only one copy of the app at a time — clicking the shortcut again just focuses it.
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
@@ -55,6 +55,8 @@ app.whenReady().then(() => {
   h('tests:all', () => store.listTests());
   h('tests:save', (t) => store.saveTest(t));
   h('tests:updateQuestion', (id, n, patch) => store.updateQuestion(id, n, patch));
+  h('tests:redetect', (id) => redetect(store, id));
+  h('tests:renameSubject', (id, from, to) => { const t = store.getTest(id); let c = 0; for (const q of t.questions) if ((q.subject || null) === (from === 'Unassigned' ? null : from)) { q.subject = to.trim() || null; c++; } store.saveTest(t); return c; });
   h('att:add', (id, n, att) => store.addAttachment(id, n, att));
   h('att:update', (id, n, attId, patch) => store.updateAttachment(id, n, attId, patch));
   h('att:remove', (id, n, attId) => store.removeAttachment(id, n, attId));

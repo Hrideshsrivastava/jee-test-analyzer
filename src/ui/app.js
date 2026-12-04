@@ -264,11 +264,11 @@ async function viewTest(id) {
 
     <div class="grid cols-2" style="margin-bottom:16px">
       <div class="card">
-        <div class="row" style="margin-bottom:10px"><h2 class="grow">Subject-wise</h2><button id="assign" class="btn sm">Assign subjects</button></div>
+        <div class="row" style="margin-bottom:10px"><h2 class="grow">Subject-wise</h2><button id="redetect" class="btn sm" title="Read subjects and chapters again from the page data saved at import">Re-detect subjects</button><button id="assign" class="btn sm">Assign subjects</button></div>
         <table class="data">
           <thead><tr><th>Subject</th><th class="n">Qs</th><th class="n">Correct</th><th class="n">Wrong</th><th class="n">Skipped</th>${c.hasMarks ? '<th class="n">Marks</th>' : ''}<th class="n">Acc.</th><th style="width:28%">Status</th></tr></thead>
           <tbody>${bySubject.map(({ s, c: sc }) => `
-            <tr class="click" data-subject="${esc(s)}"><td>${esc(s)}</td><td class="n">${sc.total}</td><td class="n">${sc.correct}</td><td class="n">${sc.incorrect}</td><td class="n">${sc.skipped}</td>${c.hasMarks ? `<td class="n">${sc.marks}</td>` : ''}<td class="n">${sc.accuracy}%</td><td>${statusBar(sc, s)}</td></tr>`).join('')}
+            <tr class="click" data-subject="${esc(s)}"><td>${esc(s)} <button class="btn sm ghost" data-rename="${esc(s)}" title="Rename this subject" aria-label="Rename ${esc(s)}">✎</button></td><td class="n">${sc.total}</td><td class="n">${sc.correct}</td><td class="n">${sc.incorrect}</td><td class="n">${sc.skipped}</td>${c.hasMarks ? `<td class="n">${sc.marks}</td>` : ''}<td class="n">${sc.accuracy}%</td><td>${statusBar(sc, s)}</td></tr>`).join('')}
           </tbody>
         </table>
         <div style="margin-top:10px">${statusLegend(c)}</div>
@@ -327,6 +327,33 @@ async function viewTest(id) {
     renderGrid();
   };
   ['fstatus', 'fsubject', 'funan'].forEach((x) => document.getElementById(x).addEventListener('change', onF));
+  document.querySelectorAll('[data-rename]').forEach((b) => b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const from = b.dataset.rename;
+    modal(`<h2>Rename subject</h2><p class="muted small">Renames "${esc(from)}" for all ${qs.filter((q) => subjectOf(q) === from).length} questions in this test.</p>
+      <input type="text" id="rn" list="rn-list" value="${esc(from === 'Unassigned' ? '' : from)}" placeholder="e.g. Physics">
+      <datalist id="rn-list">${S.subjects.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+      <div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn" id="rn-x">Cancel</button><button class="btn primary" id="rn-ok">Rename</button></div>`,
+    (m, close) => {
+      const inp = m.querySelector('#rn'); inp.focus(); inp.select();
+      const ok = async () => {
+        const to = inp.value.trim(); if (!to) return;
+        await api.tests.renameSubject(id, from, to);
+        const st = await settings(); if (!st.subjects.includes(to)) await saveSettings({ ...st, subjects: [...st.subjects, to] });
+        close(); toast('Subject renamed'); route();
+      };
+      m.querySelector('#rn-ok').addEventListener('click', ok);
+      inp.addEventListener('keydown', (e2) => { if (e2.key === 'Enter') ok(); });
+      m.querySelector('#rn-x').addEventListener('click', close);
+    });
+  }));
+  document.getElementById('redetect').addEventListener('click', async () => {
+    try {
+      const r = await api.tests.redetect(id);
+      toast(`Subjects found for ${r.subjects}/${r.total}, chapters for ${r.chapters}${r.placeholders ? ` (${r.placeholders} unnamed: rename with ✎)` : ''}`);
+      route();
+    } catch (e) { toast(String(e.message).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); }
+  });
   document.querySelectorAll('tr[data-subject]').forEach((tr) => tr.addEventListener('click', () => {
     gridFilter.subject = tr.dataset.subject; document.getElementById('fsubject').value = tr.dataset.subject; onF();
     document.getElementById('qgrid').scrollIntoView({ behavior: 'smooth', block: 'center' });

@@ -3,7 +3,7 @@
 const { BrowserWindow, session } = require('electron');
 const fs = require('fs');
 const path = require('path');
-const { imageKey, findQuestionMeta, findTestName } = require('./subjects');
+const { applyMeta, isIdLike, isSlug } = require('./subjects');
 
 const PARTITION = 'persist:test-platform';
 const READER = fs.readFileSync(path.join(__dirname, '..', 'scraper', 'page-reader.js'), 'utf8');
@@ -152,6 +152,22 @@ class Importer {
         const textOnly = !data.questionImages.length && data.questionText && elapsed > 2500;
         if (data.imagesReady || textOnly || elapsed > 15000) { prevSig = sig; break; }
       }
+      // The solution often loads after the question (separate request / lazy on scroll):
+      // scroll to it and wait up to ~8s for its images.
+      if (data && data.number === chip.n && !data.solutionReady) {
+        const s0 = Date.now();
+        while (Date.now() - s0 < 8000) {
+          await this.exec('__JTA__.revealSolution()').catch(() => {});
+          await sleep(300);
+          const d2 = await this.exec('__JTA__.read()').catch(() => null);
+          if (!d2 || d2.number !== chip.n) continue;
+          data = d2;
+          if (d2.solutionReady) break;
+          // A solution section with text but no image: give it 3s, then accept.
+          if (d2.hasSolutionSection && d2.solutionText && Date.now() - s0 > 3000) break;
+        }
+        if (!data.solutionImages.length && !data.solutionText) this.log(`Question ${chip.n}: no solution found on the page.`);
+      }
       if (!data || data.number !== chip.n) {
         this.log(`Question ${chip.n}: could not open it, skipping.`);
         continue;
@@ -217,28 +233,18 @@ class Importer {
       this.log(`Question ${chip.n} saved (${q.status}).`, { phase: 'reading', total: chips.length, done: questions.length });
     }
 
-    // 2) Subjects / chapters from the page's own data.
-    const meta = findQuestionMeta(payloads, questions.map((q) => ({ number: q.n, imageKeys: q.sources.question.map(imageKey) })));
-    let withSubject = 0;
-    for (const q of questions) {
-      const m = meta.get(q.n);
-      if (!m) continue;
-      if (m.subject) { q.subject = m.subject; withSubject++; }
-      if (m.chapter) q.chapter = m.chapter;
-      if (!q.topic && m.topic) q.topic = m.topic;
-    }
-    this.log(withSubject ? `Detected subjects for ${withSubject}/${questions.length} questions.` : 'Subjects were not found on the page — you can set them with the "Assign subjects" tool.');
-
-    // Keep a copy of the captured data for troubleshooting (stays on this computer).
+    // Keep a copy of the captured data (stays on this computer). Used by "Re-detect subjects".
     try {
       const dbgDir = path.join(this.store.dir, 'debug');
       fs.mkdirSync(dbgDir, { recursive: true });
-      fs.writeFileSync(path.join(dbgDir, `${id}-network.json`), JSON.stringify(payloads).slice(0, 30e6));
+      const keep = []; let size = 0;
+      for (const p of payloads) { const j = JSON.stringify(p); if (size + j.length > 60e6) break; keep.push(p); size += j.length; }
+      fs.writeFileSync(path.join(dbgDir, `${id}-network.json`), JSON.stringify(keep));
     } catch {}
 
     const test = {
       id,
-      name: findTestName(payloads) || `Test ${new Date().toLocaleDateString()}`,
+      name: null,
       sourceUrl: url,
       importedAt: new Date().toISOString(),
       takenOn: new Date().toISOString().slice(0, 10),
@@ -246,14 +252,59 @@ class Importer {
       notes: '',
       questions,
     };
-    this.store.saveTest(test);
+
+    // 2) Subjects / chapters from the page's own data.
+    const r = applyMeta(test, payloads);
+    this.log(r.subjects
+      ? `Subjects found for ${r.subjects}/${r.total} questions${r.placeholders ? ` (${r.placeholders} subject name(s) weren't in the page data, shown as "Subject 1", "Subject 2"… — click the name on the overview to rename)` : ''}. Chapters found for ${r.chapters}.`
+      : 'Subjects were not found on the page. You can set them with the "Assign subjects" tool.');
+
+    // 3) Same link imported before? Update that test and keep everything you wrote.
+    const prev = this.store.listTests().find((x) => x.sourceUrl === url && x.id !== id);
+    if (prev) {
+      const good = (v) => v && !isIdLike(v) && !isSlug(v) && !/^Subject \d+$/.test(v);
+      const oldQ = new Map(prev.questions.map((q) => [q.n, q]));
+      for (const q of questions) {
+        const o = oldQ.get(q.n);
+        if (!o) continue;
+        q.analysis = o.analysis || {};
+        for (const att of q.analysis.attachments || []) {
+          try { fs.copyFileSync(this.store.resolveImage(prev.id, att.file), path.join(imgDir, att.file)); } catch {}
+        }
+        for (const k of ['subject', 'chapter', 'topic']) if (good(o[k])) q[k] = o[k];
+      }
+      if (good(prev.name)) test.name = prev.name;
+      test.takenOn = prev.takenOn || test.takenOn;
+      test.notes = prev.notes || '';
+      test.importedAt = prev.importedAt || test.importedAt;
+      this.store.saveTest(test);
+      this.store.deleteTest(prev.id);
+      try { fs.rmSync(path.join(this.store.dir, 'debug', `${prev.id}-network.json`), { force: true }); } catch {}
+      this.log('This test was imported before. Updated it and kept all your notes, tags and images.');
+    } else {
+      this.store.saveTest(test);
+    }
+    const missingSol = questions.filter((q) => !q.images.solution.length && !q.solutionText).length;
+    if (missingSol) this.log(`${missingSol} question(s) had no solution on the page.`);
     this.log(`Done! Imported ${questions.length} questions.`, { phase: 'done', id });
     return { id, count: questions.length };
   }
+}
+
+/** Re-run subject/chapter detection for an already imported test from its saved page data. */
+function redetect(store, id) {
+  const t = store.getTest(id);
+  const f = path.join(store.dir, 'debug', `${store.safeId(id)}-network.json`);
+  if (!fs.existsSync(f)) throw new Error('No saved page data for this test. Import it again to detect subjects.');
+  let payloads;
+  try { payloads = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { throw new Error('The saved page data for this test is damaged. Import it again to detect subjects.'); }
+  const r = applyMeta(t, payloads);
+  store.saveTest(t);
+  return r;
 }
 
 async function logoutPlatform() {
   await session.fromPartition(PARTITION).clearStorageData();
 }
 
-module.exports = { Importer, logoutPlatform, normStatus, parseTime, parseMarks };
+module.exports = { Importer, logoutPlatform, redetect, normStatus, parseTime, parseMarks };

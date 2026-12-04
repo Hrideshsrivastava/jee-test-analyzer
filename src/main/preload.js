@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('api', {
   tests: {
     list: call('tests:list'), get: call('tests:get'), all: call('tests:all'),
     save: call('tests:save'), updateQuestion: call('tests:updateQuestion'), remove: call('tests:delete'),
+    redetect: call('tests:redetect'), renameSubject: call('tests:renameSubject'),
   },
   attachments: { add: call('att:add'), update: call('att:update'), remove: call('att:remove') },
   importer: {
