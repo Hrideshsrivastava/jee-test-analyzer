@@ -13,6 +13,11 @@ on:
 permissions:
   contents: write
 
+# One run at a time, so two quick pushes can't publish the same release twice.
+concurrency:
+  group: build-installers
+  cancel-in-progress: false
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -85,8 +90,13 @@ jobs:
           V: v${{ needs.check.outputs.version }}
         run: |
           ls -la out
-          gh release create "$V" out/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "JEE Test Analyzer $V" \
-            --generate-notes
+          if gh release view "$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # Same version pushed again (e.g. a quick fix before raising the version): replace its files.
+            gh release upload "$V" out/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$V" out/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "JEE Test Analyzer $V" \
+              --generate-notes
+          fi

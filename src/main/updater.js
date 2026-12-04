@@ -25,6 +25,12 @@ function init(send) {
   const s = supported();
   if (!s.ok) { state = { ...state, status: 'unsupported', error: s.why }; return; }
   ({ autoUpdater } = require('electron-updater'));
+  // Small log next to the data folder, for troubleshooting updates.
+  const fs = require('fs'), path = require('path');
+  const logFile = path.join(app.getPath('userData'), 'update.log');
+  try { if (fs.statSync(logFile).size > 512 * 1024) fs.rmSync(logFile); } catch {}
+  const write = (lvl) => (...a) => { try { fs.appendFileSync(logFile, `${new Date().toISOString()} [${lvl}] ${a.map(String).join(' ')}\n`); } catch {} };
+  autoUpdater.logger = { info: write('info'), warn: write('warn'), error: write('error'), debug: () => {} };
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.on('checking-for-update', () => set({ status: 'checking', error: null }));
