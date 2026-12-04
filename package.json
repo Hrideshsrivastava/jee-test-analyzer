@@ -1,7 +1,7 @@
 {
   "name": "jee-test-analyzer",
   "productName": "JEE Test Analyzer",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Desktop app to import online test solutions and analyse every question: mistakes, tags, notes, subject-wise stats.",
   "main": "src/main/main.js",
   "scripts": {
