@@ -1,17 +1,38 @@
 name: Build installers
 
-# Push a tag like v2.0.1 to build every platform and publish a GitHub Release.
-# Installed apps (Windows, Linux AppImage) find new releases there and update themselves.
-# "Run workflow" by hand builds the installers as downloadable artifacts without releasing.
+# Every push to main runs the tests. If package.json has a version that has no
+# GitHub Release yet (e.g. you raised 2.0.0 -> 2.0.1), the workflow also builds
+# Windows, macOS and Linux and publishes release v<version>; installed apps then
+# update themselves from it. "Run workflow" by hand builds installers as artifacts
+# (and releases too if the version is new).
 on:
   workflow_dispatch:
   push:
-    tags: ['v*']
+    branches: [main]
 
 permissions:
   contents: write
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      release: ${{ steps.v.outputs.release }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(node -p "require('./package.json').version")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "release=false" >> "$GITHUB_OUTPUT"; echo "v$v is already released."
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"; echo "v$v is new: will build and release."
+          fi
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -23,7 +44,8 @@ jobs:
       - run: npm test
 
   build:
-    needs: test
+    needs: [check, test]
+    if: needs.check.outputs.release == 'true' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -31,12 +53,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
-      - name: Tag must match package.json version
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        run: |
-          v=$(node -p "require('./package.json').version")
-          [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "Tag ${GITHUB_REF_NAME} does not match package.json version $v"; exit 1; }
       - uses: actions/setup-node@v5
         with: { node-version: 24, cache: npm }
       - run: npm ci
@@ -57,8 +73,8 @@ jobs:
           if-no-files-found: ignore
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [check, build]
+    if: needs.check.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v5
@@ -66,9 +82,11 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          V: v${{ needs.check.outputs.version }}
         run: |
           ls -la out
-          gh release create "$GITHUB_REF_NAME" out/* \
+          gh release create "$V" out/* \
             --repo "$GITHUB_REPOSITORY" \
-            --title "JEE Test Analyzer ${GITHUB_REF_NAME}" \
+            --target "$GITHUB_SHA" \
+            --title "JEE Test Analyzer $V" \
             --generate-notes

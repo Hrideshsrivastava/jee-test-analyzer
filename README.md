@@ -132,24 +132,17 @@ build all three.
 
 ### Releasing an update
 
-1. Raise `version` in `package.json` (e.g. `2.0.0` → `2.0.1`) and commit.
-2. Tag that commit with the same version and push the tag:
+1. Raise `version` in `package.json` (e.g. `2.0.0` → `2.0.1`).
+2. Commit and push to `main`.
 
-```bash
-git tag v2.0.1
-```
+On every push the workflow runs the tests. When the version in `package.json` has no release
+yet, it also builds Windows, macOS and Linux and publishes a GitHub Release `v<version>` with all
+installers and the `latest*.yml` update files (it creates the tag itself). Installed apps pick it
+up within a few hours, or immediately with **Check for updates**. Pushes that don't change the
+version only run the tests.
 
-```bash
-git push origin v2.0.1
-```
-
-The workflow runs the tests, builds Windows, macOS and Linux, and publishes a GitHub Release with
-all installers and the `latest*.yml` files. Installed apps pick it up within a few hours, or
-immediately with **Check for updates**. The workflow refuses to build if the tag and the
-`package.json` version don't match.
-
-Running the workflow by hand from the Actions tab builds the installers as artifacts without
-releasing them.
+Running the workflow by hand from the Actions tab always builds the installers as downloadable
+artifacts.
 
 ### If the test website changes its layout
 
