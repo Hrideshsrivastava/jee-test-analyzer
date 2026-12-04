@@ -34,7 +34,7 @@ Double-click **JEE Test Analyzer**. No servers or terminals are needed.
 
 ## Run from the source code (with a desktop shortcut)
 
-Needs [Node.js](https://nodejs.org) 18 or newer.
+Needs [Node.js](https://nodejs.org) 24 (see `.nvmrc`).
 
 ```bash
 npm install

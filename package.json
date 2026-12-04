@@ -63,5 +63,8 @@
   },
   "author": {
     "name": "JEE Test Analyzer"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }
