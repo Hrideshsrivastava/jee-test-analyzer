@@ -1,0 +1,86 @@
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { pathToFileURL } = require('url');
+const { Store } = require('./store');
+const { Importer, logoutPlatform } = require('./importer');
+
+// Only one copy of the app at a time — clicking the shortcut again just focuses it.
+if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'jta', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+]);
+
+// Data folder: <userData>/data, or JTA_DATA_DIR for portable installs / tests.
+const DATA_DIR = process.env.JTA_DATA_DIR || path.join(app.getPath('userData'), 'data');
+let store, importer, mainWin;
+
+function send(ch, payload) { if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send(ch, payload); }
+
+function createWindow() {
+  mainWin = new BrowserWindow({
+    width: 1360, height: 880, minWidth: 900, minHeight: 600,
+    title: 'JEE Test Analyzer',
+    backgroundColor: '#f6f7fb',
+    autoHideMenuBar: true,
+    icon: path.join(__dirname, '..', '..', 'build', 'icon.png'),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false },
+  });
+  mainWin.loadFile(path.join(__dirname, '..', 'ui', 'index.html'));
+  // Links inside the app open in the normal browser.
+  mainWin.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  mainWin.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file:')) { e.preventDefault(); if (/^https?:/.test(url)) shell.openExternal(url); } });
+}
+
+app.on('second-instance', () => { if (mainWin) { if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); } });
+
+app.whenReady().then(() => {
+  store = new Store(DATA_DIR);
+  importer = new Importer(store, send);
+
+  // jta://img/<testId>/<file>  -> local image file
+  protocol.handle('jta', (req) => {
+    const u = new URL(req.url);
+    const [testId, file] = decodeURIComponent(u.pathname).replace(/^\//, '').split('/');
+    try { return net.fetch(pathToFileURL(store.resolveImage(testId, file)).toString()); }
+    catch { return new Response('not found', { status: 404 }); }
+  });
+
+  const h = (ch, fn) => ipcMain.handle(ch, async (_e, ...args) => fn(...args));
+  h('settings:get', () => store.settings());
+  h('settings:save', (s) => store.saveSettings(s));
+  h('tests:list', () => store.listTests().map(({ questions, ...t }) => ({ ...t, questions: questions.map(({ n, status, marks, subject, timeSec, analysis }) => ({ n, status, marks, subject, timeSec, analysis })) })));
+  h('tests:get', (id) => store.getTest(id));
+  h('tests:all', () => store.listTests());
+  h('tests:save', (t) => store.saveTest(t));
+  h('tests:updateQuestion', (id, n, patch) => store.updateQuestion(id, n, patch));
+  h('tests:delete', async (id) => {
+    const r = await dialog.showMessageBox(mainWin, { type: 'warning', buttons: ['Delete', 'Cancel'], defaultId: 1, cancelId: 1, message: 'Delete this test and all your notes for it?', detail: 'This cannot be undone. Export a backup first if you are unsure.' });
+    if (r.response !== 0) return false;
+    store.deleteTest(id); return true;
+  });
+  h('import:start', (url) => importer.run(url));
+  h('import:cancel', () => importer.cancel());
+  h('import:show', () => importer.showWindow());
+  h('platform:logout', () => logoutPlatform());
+  h('data:openFolder', () => shell.openPath(DATA_DIR));
+  h('data:path', () => DATA_DIR);
+  h('backup:export', async () => {
+    const r = await dialog.showSaveDialog(mainWin, { defaultPath: `jee-analyzer-backup-${new Date().toISOString().slice(0, 10)}.json`, filters: [{ name: 'Backup', extensions: ['json'] }] });
+    if (r.canceled || !r.filePath) return null;
+    fs.writeFileSync(r.filePath, JSON.stringify(store.exportAll()));
+    return r.filePath;
+  });
+  h('backup:import', async () => {
+    const r = await dialog.showOpenDialog(mainWin, { properties: ['openFile'], filters: [{ name: 'Backup', extensions: ['json'] }] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    return store.importAll(JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8')));
+  });
+
+  createWindow();
+  if (process.env.JTA_E2E) mainWin.webContents.once('did-finish-load', () => require('../../test/e2e')({ importer, store, getWin: () => mainWin }));
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+});
+
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

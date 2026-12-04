@@ -1,0 +1,128 @@
+// Local, file-based storage. Everything lives in one data folder:
+//   <data>/tests/<id>.json      test + per-question analysis
+//   <data>/images/<id>/...      downloaded question/solution images & screenshots
+//   <data>/settings.json        tag list, mistake types, etc.
+const fs = require('fs');
+const path = require('path');
+
+const DEFAULT_SETTINGS = {
+  mistakeTypes: [
+    'Concept gap', 'Silly mistake', 'Calculation error', 'Misread question',
+    'Formula forgot', 'Time pressure', 'Guessed', 'Overthinking', 'Didn\'t know approach',
+  ],
+  tags: ['Important', 'Revise', 'Lengthy', 'Tricky', 'Easy marks lost', 'New concept'],
+  subjects: ['Physics', 'Chemistry', 'Mathematics'],
+};
+
+class Store {
+  constructor(dir) {
+    this.dir = dir;
+    this.testsDir = path.join(dir, 'tests');
+    this.imagesDir = path.join(dir, 'images');
+    fs.mkdirSync(this.testsDir, { recursive: true });
+    fs.mkdirSync(this.imagesDir, { recursive: true });
+  }
+
+  _write(file, data) {
+    const tmp = file + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
+    fs.renameSync(tmp, file);
+  }
+
+  safeId(id) {
+    if (!/^[a-zA-Z0-9_-]+$/.test(String(id))) throw new Error('Bad id');
+    return id;
+  }
+
+  settings() {
+    const f = path.join(this.dir, 'settings.json');
+    let s = {};
+    try { s = JSON.parse(fs.readFileSync(f, 'utf8')); } catch {}
+    return { ...DEFAULT_SETTINGS, ...s };
+  }
+
+  saveSettings(s) { this._write(path.join(this.dir, 'settings.json'), s); return this.settings(); }
+
+  listTests() {
+    return fs.readdirSync(this.testsDir).filter((f) => f.endsWith('.json')).map((f) => {
+      try { return JSON.parse(fs.readFileSync(path.join(this.testsDir, f), 'utf8')); } catch { return null; }
+    }).filter(Boolean).sort((a, b) => (b.takenOn || b.importedAt || '').localeCompare(a.takenOn || a.importedAt || ''));
+  }
+
+  getTest(id) {
+    return JSON.parse(fs.readFileSync(path.join(this.testsDir, this.safeId(id) + '.json'), 'utf8'));
+  }
+
+  saveTest(test) {
+    this.safeId(test.id);
+    test.updatedAt = new Date().toISOString();
+    this._write(path.join(this.testsDir, test.id + '.json'), test);
+    return test;
+  }
+
+  updateQuestion(id, n, patch) {
+    const t = this.getTest(id);
+    const q = t.questions.find((x) => x.n === n);
+    if (!q) throw new Error('No question ' + n);
+    for (const [k, v] of Object.entries(patch)) {
+      if (k === 'analysis') q.analysis = { ...(q.analysis || {}), ...v };
+      else if (['subject', 'chapter', 'topic', 'status'].includes(k)) q[k] = v;
+    }
+    this.saveTest(t);
+    return q;
+  }
+
+  deleteTest(id) {
+    fs.rmSync(path.join(this.testsDir, this.safeId(id) + '.json'), { force: true });
+    fs.rmSync(path.join(this.imagesDir, id), { recursive: true, force: true });
+  }
+
+  imageDir(id) {
+    const d = path.join(this.imagesDir, this.safeId(id));
+    fs.mkdirSync(d, { recursive: true });
+    return d;
+  }
+
+  resolveImage(id, file) {
+    const d = path.join(this.imagesDir, this.safeId(id));
+    const p = path.normalize(path.join(d, file));
+    if (!p.startsWith(d + path.sep)) throw new Error('Bad path');
+    return p;
+  }
+
+  /** Full backup: all tests, settings and images (base64) in one JSON file. */
+  exportAll() {
+    const tests = this.listTests().map((t) => {
+      const images = {};
+      const d = path.join(this.imagesDir, t.id);
+      if (fs.existsSync(d)) for (const f of fs.readdirSync(d)) images[f] = fs.readFileSync(path.join(d, f)).toString('base64');
+      return { test: t, images };
+    });
+    return { app: 'jee-test-analyzer', version: 1, exportedAt: new Date().toISOString(), settings: this.settings(), tests };
+  }
+
+  importAll(data, { overwrite = false } = {}) {
+    if (!data || data.app !== 'jee-test-analyzer') throw new Error('This is not a JEE Test Analyzer backup file.');
+    let added = 0, skipped = 0;
+    const existing = new Set(this.listTests().map((t) => t.id));
+    for (const { test, images } of data.tests || []) {
+      this.safeId(test.id);
+      if (existing.has(test.id) && !overwrite) { skipped++; continue; }
+      const d = this.imageDir(test.id);
+      for (const [f, b64] of Object.entries(images || {})) {
+        if (!/^[\w.-]+$/.test(f)) continue;
+        fs.writeFileSync(path.join(d, f), Buffer.from(b64, 'base64'));
+      }
+      this._write(path.join(this.testsDir, test.id + '.json'), test);
+      added++;
+    }
+    if (data.settings) {
+      const cur = this.settings();
+      const merge = (a, b) => [...new Set([...(a || []), ...(b || [])])];
+      this.saveSettings({ ...cur, tags: merge(cur.tags, data.settings.tags), mistakeTypes: merge(cur.mistakeTypes, data.settings.mistakeTypes), subjects: merge(cur.subjects, data.settings.subjects) });
+    }
+    return { added, skipped };
+  }
+}
+
+module.exports = { Store, DEFAULT_SETTINGS };

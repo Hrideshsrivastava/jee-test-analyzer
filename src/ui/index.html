@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' jta: data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JEE Test Analyzer</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a href="#/" class="brand"><span class="logo">◎</span> JEE Test Analyzer</a>
+    <nav>
+      <a href="#/" data-nav="home">Tests</a>
+      <a href="#/revision" data-nav="revision">Revision bank</a>
+      <a href="#/settings" data-nav="settings">Settings</a>
+    </nav>
+    <a href="#/import" class="btn primary">+ Import test</a>
+  </header>
+  <main id="view"></main>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>

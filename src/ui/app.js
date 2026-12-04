@@ -1,0 +1,707 @@
+/* JEE Test Analyzer — UI (plain JS, no framework). */
+'use strict';
+
+const $view = document.getElementById('view');
+
+// ---------------------------------------------------------------- helpers
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const imgUrl = (testId, file) => `jta://img/${encodeURIComponent(testId)}/${encodeURIComponent(file)}`;
+const STATUS = {
+  correct: { label: 'Correct' },
+  incorrect: { label: 'Incorrect' },
+  partial: { label: 'Partially correct' },
+  skipped: { label: 'Skipped' },
+  review: { label: 'Marked for review' },
+};
+const STATUS_ORDER = ['correct', 'incorrect', 'partial', 'skipped', 'review'];
+const CONFIDENCE = ['Sure', '50-50', 'Guessed', 'Didn\'t know'];
+const DIFFICULTY = ['Easy', 'Medium', 'Hard'];
+const REATTEMPT = ['Not yet', 'Solved', 'Still stuck'];
+
+const statusOf = (q) => q.analysis?.statusOverride || q.status || 'skipped';
+const subjectOf = (q) => q.subject || 'Unassigned';
+const isAnalysed = (q) => {
+  const a = q.analysis || {};
+  return !!(a.done || (a.mistakes && a.mistakes.length) || (a.notes && a.notes.trim()) || (a.tags && a.tags.length));
+};
+const fmtTime = (sec) => {
+  if (sec == null) return '—';
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return h ? `${h}h ${m}m` : m ? `${m}m ${String(s).padStart(2, '0')}s` : `${s}s`;
+};
+const fmtDate = (d) => { try { return new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }); } catch { return d || ''; } };
+const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+function counts(questions) {
+  const c = { total: questions.length, correct: 0, incorrect: 0, partial: 0, skipped: 0, review: 0, marks: 0, hasMarks: false, time: 0, hasTime: false, analysed: 0 };
+  for (const q of questions) {
+    c[statusOf(q)] = (c[statusOf(q)] || 0) + 1;
+    if (q.marks != null) { c.marks += q.marks; c.hasMarks = true; }
+    if (q.timeSec != null) { c.time += q.timeSec; c.hasTime = true; }
+    if (isAnalysed(q)) c.analysed++;
+  }
+  c.attempted = c.correct + c.incorrect + c.partial;
+  c.accuracy = pct(c.correct, c.attempted);
+  return c;
+}
+
+function statusBar(c, title = '') {
+  const parts = STATUS_ORDER.filter((s) => c[s] > 0)
+    .map((s) => `<i class="${s}" style="flex:${c[s]}" title="${STATUS[s].label}: ${c[s]}"></i>`).join('');
+  return `<div class="sbar" role="img" aria-label="${esc(title)} ${STATUS_ORDER.filter((s) => c[s]).map((s) => `${STATUS[s].label} ${c[s]}`).join(', ')}">${parts}</div>`;
+}
+function statusLegend(c) {
+  return `<div class="legend">${STATUS_ORDER.filter((s) => c[s] > 0).map((s) => `<span><i style="background:var(--${s})"></i>${STATUS[s].label}</span>`).join('')}</div>`;
+}
+
+function barList(rows, { empty = 'Nothing yet' } = {}) {
+  if (!rows.length) return `<p class="muted small">${esc(empty)}</p>`;
+  const max = Math.max(...rows.map((r) => r.value));
+  return `<div class="bars">${rows.map((r) => `
+    <span class="name">${esc(r.label)}</span>
+    <span class="track" title="${esc(r.label)}: ${r.value}"><span class="fill" style="display:block;width:${(r.value / max) * 100}%"></span></span>
+    <span class="val">${r.value}</span>`).join('')}</div>`;
+}
+
+function tally(list, key) {
+  const m = new Map();
+  for (const item of list) for (const k of [].concat(key(item) || [])) if (k) m.set(k, (m.get(k) || 0) + 1);
+  return [...m.entries()].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
+}
+
+let SETTINGS = null;
+async function settings() { if (!SETTINGS) SETTINGS = await api.settings.get(); return SETTINGS; }
+async function saveSettings(s) { SETTINGS = await api.settings.save(s); return SETTINGS; }
+
+function modal(html, onMount) {
+  const bg = document.createElement('div');
+  bg.className = 'modal-bg';
+  bg.innerHTML = `<div class="modal" role="dialog" aria-modal="true">${html}</div>`;
+  const close = () => { bg.remove(); document.removeEventListener('keydown', onKey); };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  bg.addEventListener('mousedown', (e) => { if (e.target === bg) close(); });
+  document.addEventListener('keydown', onKey);
+  document.body.appendChild(bg);
+  onMount?.(bg.querySelector('.modal'), close);
+  return close;
+}
+
+// ---------------------------------------------------------------- router
+const routes = [
+  [/^#?\/?$/, viewHome],
+  [/^#\/import$/, viewImport],
+  [/^#\/test\/([\w-]+)$/, viewTest],
+  [/^#\/test\/([\w-]+)\/q\/(\d+)$/, viewQuestion],
+  [/^#\/revision$/, viewRevision],
+  [/^#\/settings$/, viewSettings],
+];
+let cleanup = null;
+async function route() {
+  if (cleanup) { try { cleanup(); } catch {} cleanup = null; }
+  const hash = location.hash || '#/';
+  document.querySelectorAll('[data-nav]').forEach((a) => {
+    const n = a.dataset.nav;
+    a.classList.toggle('active', (n === 'home' && (hash === '#/' || hash.startsWith('#/test'))) || hash.startsWith('#/' + n));
+  });
+  for (const [re, fn] of routes) {
+    const m = hash.match(re);
+    if (m) {
+      try { cleanup = (await fn(...m.slice(1))) || null; }
+      catch (e) { console.error(e); $view.innerHTML = `<div class="empty"><h2>Something went wrong</h2><p>${esc(e.message)}</p><a class="btn" href="#/">Back to tests</a></div>`; }
+      return;
+    }
+  }
+  location.hash = '#/';
+}
+window.addEventListener('hashchange', route);
+
+// ---------------------------------------------------------------- home
+async function viewHome() {
+  const tests = await api.tests.list();
+  if (!tests.length) {
+    $view.innerHTML = `
+      <div class="card empty">
+        <h2>No tests yet</h2>
+        <p>Import your first test to start analysing it question by question.</p>
+        <ol class="steps">
+          <li>Open your test's <b>Solutions</b> page on the test website and copy the link.</li>
+          <li>Click <b>+ Import test</b> and paste the link.</li>
+          <li>A browser window opens. Log in there the first time (it remembers you after that).</li>
+          <li>The app goes through every question and saves the question, solution and your answer on this computer.</li>
+        </ol>
+        <a class="btn primary" href="#/import">+ Import test</a>
+      </div>`;
+    return;
+  }
+  const all = tests.flatMap((t) => t.questions);
+  const mistakes = tally(all, (q) => q.analysis?.mistakes);
+  const total = counts(all);
+  $view.innerHTML = `
+    <div class="page-head"><h1>Your tests</h1></div>
+    <div class="tiles">
+      <div class="tile"><div class="label">Tests</div><div class="value">${tests.length}</div></div>
+      <div class="tile"><div class="label">Questions analysed</div><div class="value">${total.analysed}</div><div class="sub">of ${total.total}</div></div>
+      <div class="tile"><div class="label">Overall accuracy</div><div class="value">${total.accuracy}%</div><div class="sub">${total.correct} correct of ${total.attempted} attempted</div></div>
+      <div class="tile"><div class="label">Most common mistake</div><div class="value" style="font-size:18px">${esc(mistakes[0]?.label || '—')}</div><div class="sub">${mistakes[0] ? mistakes[0].value + ' questions' : 'Tag mistakes while analysing'}</div></div>
+    </div>
+    <div class="test-cards">
+      ${tests.map((t) => {
+        const c = counts(t.questions);
+        return `<a class="card test-card" href="#/test/${t.id}">
+          <h2>${esc(t.name)}</h2>
+          <div class="muted small">${esc(fmtDate(t.takenOn || t.importedAt))} · ${c.total} questions</div>
+          <div class="meta">
+            ${c.hasMarks ? `<span>Score <b>${c.marks}</b></span>` : ''}
+            <span>Correct <b>${c.correct}</b></span><span>Incorrect <b>${c.incorrect}</b></span><span>Skipped <b>${c.skipped}</b></span>
+            <span>Accuracy <b>${c.accuracy}%</b></span>
+          </div>
+          ${statusBar(c, 'Question status:')}
+          <div class="progress" title="Analysed ${c.analysed} of ${c.total}"><i style="width:${pct(c.analysed, c.total)}%"></i></div>
+          <div class="muted small" style="margin-top:4px">Analysed ${c.analysed} / ${c.total}</div>
+        </a>`;
+      }).join('')}
+    </div>`;
+}
+
+// ---------------------------------------------------------------- import
+let importState = { running: false, lines: [], done: 0, total: 0, resultId: null, error: null };
+async function viewImport() {
+  const render = () => {
+    const s = importState;
+    $view.innerHTML = `
+      <div class="page-head"><h1>Import a test</h1></div>
+      <div class="card" style="max-width:820px">
+        <label class="field"><span>Link to the test's solutions page</span>
+          <input id="url" type="url" placeholder="https://…" ${s.running ? 'disabled' : ''} value="${esc(s.url || '')}">
+        </label>
+        <div class="row">
+          <button id="go" class="btn primary" ${s.running ? 'disabled' : ''}>Start import</button>
+          ${s.running ? '<button id="show" class="btn">Show test window</button><button id="cancel" class="btn danger">Cancel</button>' : ''}
+          ${s.resultId ? `<a class="btn" href="#/test/${s.resultId}">Open imported test →</a>` : ''}
+        </div>
+        <p class="muted small" style="margin-top:12px">
+          A browser window opens with the link. <b>The first time, log in there.</b> The app remembers the login for next time.
+          Once the solutions page shows the questions, the app clicks through each one by itself. Don't close that window until it finishes.
+        </p>
+        ${s.lines.length || s.running ? `
+          <div class="bigbar"><i style="width:${s.total ? pct(s.done, s.total) : (s.running ? 3 : 0)}%"></i></div>
+          <div class="muted small">${s.total ? `${s.done} / ${s.total} questions` : (s.running ? 'Waiting for the page…' : '')}</div>
+          <div class="log" id="log">${esc(s.lines.join('\n'))}</div>` : ''}
+        ${s.error ? `<p style="color:var(--incorrect-text);margin-top:12px"><b>Import stopped:</b> ${esc(s.error)}</p>` : ''}
+      </div>`;
+    const log = document.getElementById('log'); if (log) log.scrollTop = log.scrollHeight;
+    document.getElementById('go')?.addEventListener('click', start);
+    document.getElementById('url')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') start(); });
+    document.getElementById('show')?.addEventListener('click', () => api.importer.show());
+    document.getElementById('cancel')?.addEventListener('click', () => api.importer.cancel());
+  };
+  const start = async () => {
+    const url = document.getElementById('url').value.trim();
+    if (!url) return toast('Paste the test link first');
+    importState = { running: true, lines: [], done: 0, total: 0, resultId: null, error: null, url };
+    render();
+    try {
+      const r = await api.importer.start(url);
+      importState.resultId = r.id;
+      toast(`Imported ${r.count} questions`);
+      location.hash = `#/test/${r.id}`;
+    } catch (e) {
+      importState.error = String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+    } finally {
+      importState.running = false;
+      if (location.hash === '#/import') render();
+    }
+  };
+  const off = api.importer.onProgress((p) => {
+    importState.lines.push(p.msg);
+    if (p.total) { importState.total = p.total; importState.done = p.done || 0; }
+    if (location.hash === '#/import') render();
+  });
+  render();
+  if (!importState.running) document.getElementById('url')?.focus();
+  return off;
+}
+
+// ---------------------------------------------------------------- test overview
+const gridFilter = { status: '', subject: '', unanalysed: false };
+
+async function viewTest(id) {
+  const t = await api.tests.get(id);
+  const S = await settings();
+  const qs = t.questions;
+  const c = counts(qs);
+  const subjects = [...new Set(qs.map(subjectOf))];
+  const bySubject = subjects.map((s) => ({ s, c: counts(qs.filter((q) => subjectOf(q) === s)) }));
+  const notCorrect = qs.filter((q) => statusOf(q) !== 'correct');
+  const mistakes = tally(qs, (q) => q.analysis?.mistakes);
+  const weakTopics = tally(notCorrect, (q) => q.chapter || q.topic);
+  const tags = tally(qs, (q) => q.analysis?.tags);
+  const unanalysed = qs.find((q) => !isAnalysed(q));
+
+  $view.innerHTML = `
+    <div class="page-head">
+      <a class="btn ghost" href="#/">← Tests</a>
+      <input id="tname" type="text" value="${esc(t.name)}" style="font-size:20px;font-weight:700;flex:1;min-width:240px;border-color:transparent;background:transparent" aria-label="Test name">
+      <label class="row small muted">Taken on <input id="tdate" type="date" value="${esc(t.takenOn || '')}" style="width:auto"></label>
+      ${unanalysed ? `<a class="btn primary" href="#/test/${t.id}/q/${unanalysed.n}">${c.analysed ? 'Continue analysis' : 'Start analysis'} →</a>` : `<a class="btn primary" href="#/test/${t.id}/q/${qs[0]?.n || 1}">Review questions →</a>`}
+    </div>
+    <div class="tiles">
+      ${c.hasMarks ? `<div class="tile"><div class="label">Score</div><div class="value">${c.marks}</div><div class="sub">from site marks</div></div>` : ''}
+      <div class="tile"><div class="label">Correct</div><div class="value" style="color:var(--correct-text)">${c.correct}</div></div>
+      <div class="tile"><div class="label">Incorrect</div><div class="value" style="color:var(--incorrect-text)">${c.incorrect}</div></div>
+      <div class="tile"><div class="label">Skipped</div><div class="value">${c.skipped}</div></div>
+      <div class="tile"><div class="label">Accuracy</div><div class="value">${c.accuracy}%</div><div class="sub">of attempted</div></div>
+      ${c.hasTime ? `<div class="tile"><div class="label">Time spent</div><div class="value">${fmtTime(c.time)}</div></div>` : ''}
+      <div class="tile"><div class="label">Analysed</div><div class="value">${c.analysed}<span class="muted" style="font-size:15px"> / ${c.total}</span></div></div>
+    </div>
+
+    <div class="grid cols-2" style="margin-bottom:16px">
+      <div class="card">
+        <div class="row" style="margin-bottom:10px"><h2 class="grow">Subject-wise</h2><button id="assign" class="btn sm">Assign subjects</button></div>
+        <table class="data">
+          <thead><tr><th>Subject</th><th class="n">Qs</th><th class="n">Correct</th><th class="n">Wrong</th><th class="n">Skipped</th>${c.hasMarks ? '<th class="n">Marks</th>' : ''}<th class="n">Acc.</th><th style="width:28%">Status</th></tr></thead>
+          <tbody>${bySubject.map(({ s, c: sc }) => `
+            <tr class="click" data-subject="${esc(s)}"><td>${esc(s)}</td><td class="n">${sc.total}</td><td class="n">${sc.correct}</td><td class="n">${sc.incorrect}</td><td class="n">${sc.skipped}</td>${c.hasMarks ? `<td class="n">${sc.marks}</td>` : ''}<td class="n">${sc.accuracy}%</td><td>${statusBar(sc, s)}</td></tr>`).join('')}
+          </tbody>
+        </table>
+        <div style="margin-top:10px">${statusLegend(c)}</div>
+        ${subjects.length === 1 && subjects[0] === 'Unassigned' ? '<p class="muted small">Subjects weren\'t detected automatically. Use <b>Assign subjects</b> to split questions by number range (e.g. 1–25 Physics).</p>' : ''}
+      </div>
+      <div class="card">
+        <h2 style="margin-bottom:12px">Why marks were lost</h2>
+        ${barList(mistakes, { empty: 'Tag a mistake type on each wrong or skipped question while analysing, and the breakdown appears here.' })}
+        ${tags.length ? `<h3 style="margin:16px 0 8px">Tags</h3><div class="chips">${tags.map((x) => `<span class="tag">${esc(x.label)} · ${x.value}</span>`).join('')}</div>` : ''}
+      </div>
+    </div>
+
+    <div class="grid cols-2" style="margin-bottom:16px">
+      <div class="card">
+        <h2 style="margin-bottom:12px">Weak chapters / topics</h2>
+        <p class="muted small" style="margin-top:-6px">Number of wrong or skipped questions per chapter or topic.</p>
+        ${barList(weakTopics.slice(0, 10), { empty: 'No topic info yet.' })}
+      </div>
+      <div class="card">
+        <h2 style="margin-bottom:8px">My reflection on this test</h2>
+        <textarea id="tnotes" rows="6" placeholder="What went well, what went wrong overall (time management, order of attempting, panic, etc.), and what to change next time…">${esc(t.notes || '')}</textarea>
+        <div class="row" style="margin-top:10px">
+          <span class="saved grow" id="tsaved" style="text-align:left"></span>
+          ${t.sourceUrl ? `<a class="btn sm" href="${esc(t.sourceUrl)}" target="_blank">Open original page</a>` : ''}
+          <button id="del" class="btn sm danger">Delete test</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="margin-bottom:14px">
+        <h2 class="grow">Questions</h2>
+        <select id="fstatus" style="width:auto"><option value="">All statuses</option>${STATUS_ORDER.map((s) => `<option value="${s}" ${gridFilter.status === s ? 'selected' : ''}>${STATUS[s].label}</option>`).join('')}</select>
+        <select id="fsubject" style="width:auto"><option value="">All subjects</option>${subjects.map((s) => `<option ${gridFilter.subject === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
+        <label class="row small"><input type="checkbox" id="funan" ${gridFilter.unanalysed ? 'checked' : ''}> Not analysed yet</label>
+      </div>
+      <div id="qgrid"></div>
+      <div class="legend" style="margin-top:12px">${STATUS_ORDER.filter((s) => c[s]).map((s) => `<span><i style="background:var(--${s})"></i>${STATUS[s].label}</span>`).join('')}<span><i style="background:var(--accent);border-radius:50%"></i>Analysed</span><span>★ Revisit</span></div>
+    </div>`;
+
+  const renderGrid = () => {
+    const f = (q) => (!gridFilter.status || statusOf(q) === gridFilter.status) && (!gridFilter.subject || subjectOf(q) === gridFilter.subject) && (!gridFilter.unanalysed || !isAnalysed(q));
+    const groups = subjects.map((s) => ({ s, list: qs.filter((q) => subjectOf(q) === s && f(q)) })).filter((g) => g.list.length);
+    document.getElementById('qgrid').innerHTML = groups.length ? groups.map((g) => `
+      <div class="qgroup">${subjects.length > 1 ? `<h3>${esc(g.s)}</h3>` : ''}
+        <div class="qgrid">${g.list.map((q) => `<a class="qchip ${statusOf(q)}" href="#/test/${t.id}/q/${q.n}" title="Q${q.n} · ${STATUS[statusOf(q)].label}${q.topic ? ' · ' + esc(q.topic) : ''}">${q.n}${isAnalysed(q) ? '<span class="dot"></span>' : ''}${q.analysis?.revisit ? '<span class="star">★</span>' : ''}</a>`).join('')}</div>
+      </div>`).join('') : '<p class="muted">No questions match these filters.</p>';
+  };
+  renderGrid();
+  sessionStorage.setItem('jta-nav-filter', JSON.stringify(gridFilter));
+  const onF = () => {
+    gridFilter.status = document.getElementById('fstatus').value;
+    gridFilter.subject = document.getElementById('fsubject').value;
+    gridFilter.unanalysed = document.getElementById('funan').checked;
+    sessionStorage.setItem('jta-nav-filter', JSON.stringify(gridFilter));
+    renderGrid();
+  };
+  ['fstatus', 'fsubject', 'funan'].forEach((x) => document.getElementById(x).addEventListener('change', onF));
+  document.querySelectorAll('tr[data-subject]').forEach((tr) => tr.addEventListener('click', () => {
+    gridFilter.subject = tr.dataset.subject; document.getElementById('fsubject').value = tr.dataset.subject; onF();
+    document.getElementById('qgrid').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }));
+
+  const saveMeta = debounce(async () => {
+    const fresh = await api.tests.get(id);
+    fresh.name = document.getElementById('tname').value.trim() || fresh.name;
+    fresh.takenOn = document.getElementById('tdate').value;
+    fresh.notes = document.getElementById('tnotes').value;
+    await api.tests.save(fresh);
+    document.getElementById('tsaved').textContent = 'Saved ✓';
+  }, 500);
+  ['tname', 'tdate', 'tnotes'].forEach((x) => document.getElementById(x).addEventListener('input', () => { document.getElementById('tsaved').textContent = 'Saving…'; saveMeta(); }));
+  document.getElementById('del').addEventListener('click', async () => { if (await api.tests.remove(id)) { toast('Test deleted'); location.hash = '#/'; } });
+  document.getElementById('assign').addEventListener('click', () => assignSubjectsModal(t, S));
+}
+
+function assignSubjectsModal(t, S) {
+  const nums = t.questions.map((q) => q.n);
+  const max = Math.max(...nums), min = Math.min(...nums);
+  const third = Math.ceil((max - min + 1) / 3);
+  let rows = [
+    { from: min, to: min + third - 1, subject: S.subjects[0] || 'Physics' },
+    { from: min + third, to: min + 2 * third - 1, subject: S.subjects[1] || 'Chemistry' },
+    { from: min + 2 * third, to: max, subject: S.subjects[2] || 'Mathematics' },
+  ];
+  modal(`
+    <h2>Assign subjects by question number</h2>
+    <p class="muted small">Set which question numbers belong to which subject. This overwrites the subject for those questions.</p>
+    <div class="row" style="margin:10px 0 14px">
+      <span class="small muted">Presets:</span>
+      <button class="btn sm" data-preset="thirds">Split in 3 equal parts</button>
+      <button class="btn sm" data-preset="main">JEE Main (25 each)</button>
+      <button class="btn sm" data-preset="main30">Old JEE Main (30 each)</button>
+    </div>
+    <div class="range-row small muted"><span>From Q</span><span>To Q</span><span>Subject</span><span></span></div>
+    <div id="ranges"></div>
+    <button class="btn sm" id="addr">+ Add range</button>
+    <datalist id="subjlist">${S.subjects.map((s) => `<option value="${esc(s)}">`).join('')}</datalist>
+    <div class="row" style="justify-content:flex-end;margin-top:18px"><button class="btn" id="cx">Cancel</button><button class="btn primary" id="apply">Apply</button></div>
+  `, (m, close) => {
+    const draw = () => {
+      m.querySelector('#ranges').innerHTML = rows.map((r, i) => `
+        <div class="range-row">
+          <input type="number" data-i="${i}" data-k="from" value="${r.from}">
+          <input type="number" data-i="${i}" data-k="to" value="${r.to}">
+          <input type="text" list="subjlist" data-i="${i}" data-k="subject" value="${esc(r.subject)}">
+          <button class="btn sm ghost" data-del="${i}" aria-label="Remove">✕</button>
+        </div>`).join('');
+    };
+    draw();
+    m.addEventListener('input', (e) => { const { i, k } = e.target.dataset; if (i != null) rows[i][k] = k === 'subject' ? e.target.value : parseInt(e.target.value, 10); });
+    m.addEventListener('click', (e) => {
+      if (e.target.dataset.del != null) { rows.splice(+e.target.dataset.del, 1); draw(); }
+      const p = e.target.dataset.preset;
+      if (p) {
+        const size = p === 'main' ? 25 : p === 'main30' ? 30 : third;
+        rows = [0, 1, 2].map((k) => ({ from: min + k * size, to: k === 2 && p === 'thirds' ? max : min + (k + 1) * size - 1, subject: ['Physics', 'Chemistry', 'Mathematics'][k] }));
+        draw();
+      }
+    });
+    m.querySelector('#addr').addEventListener('click', () => { rows.push({ from: max, to: max, subject: '' }); draw(); });
+    m.querySelector('#cx').addEventListener('click', close);
+    m.querySelector('#apply').addEventListener('click', async () => {
+      const fresh = await api.tests.get(t.id);
+      for (const q of fresh.questions) {
+        const r = rows.find((x) => q.n >= x.from && q.n <= x.to && x.subject);
+        if (r) q.subject = r.subject.trim();
+      }
+      await api.tests.save(fresh);
+      const s = await settings();
+      const newSubs = rows.map((r) => r.subject.trim()).filter((x) => x && !s.subjects.includes(x));
+      if (newSubs.length) await saveSettings({ ...s, subjects: [...s.subjects, ...newSubs] });
+      close(); toast('Subjects updated'); route();
+    });
+  });
+}
+
+// ---------------------------------------------------------------- question view
+let showSolution = localStorage.getItem('jta-show-solution') === '1';
+
+async function viewQuestion(id, nStr) {
+  const n = parseInt(nStr, 10);
+  const t = await api.tests.get(id);
+  const S = await settings();
+  const q = t.questions.find((x) => x.n === n);
+  if (!q) { location.hash = `#/test/${id}`; return; }
+  q.analysis = q.analysis || {};
+  const a = q.analysis;
+
+  // Navigation honours the filter chosen on the overview page.
+  let navF = {}; try { navF = JSON.parse(sessionStorage.getItem('jta-nav-filter') || '{}'); } catch {}
+  const pass = (x) => (!navF.status || statusOf(x) === navF.status) && (!navF.subject || subjectOf(x) === navF.subject);
+  let list = t.questions.filter(pass);
+  if (!list.includes(q)) list = t.questions;
+  const idx = list.indexOf(q);
+  const prev = list[idx - 1], next = list[idx + 1];
+  const filterLabel = [navF.status && STATUS[navF.status]?.label, navF.subject].filter(Boolean).join(' · ');
+
+  const allChapters = new Set(); const allTopics = new Set(); const allTags = new Set(S.tags);
+  t.questions.forEach((x) => { if (x.chapter) allChapters.add(x.chapter); if (x.topic) allTopics.add(x.topic); (x.analysis?.tags || []).forEach((g) => allTags.add(g)); });
+  const st = statusOf(q);
+
+  const qImgs = q.images.question.length
+    ? q.images.question.map((f) => `<img class="qimg" src="${imgUrl(id, f)}" alt="Question ${q.n}">`).join('')
+    : q.images.questionShot ? `<img class="qimg" src="${imgUrl(id, q.images.questionShot)}" alt="Question ${q.n}">`
+    : q.questionText ? `<p>${esc(q.questionText)}</p>` : '<p class="muted">No question image was saved.</p>';
+
+  $view.innerHTML = `
+    <div class="qnav">
+      <a class="btn ghost" href="#/test/${id}">← ${esc(t.name)}</a>
+      <span class="grow"></span>
+      ${filterLabel ? `<span class="tag">Showing: ${esc(filterLabel)}</span>` : ''}
+      <a class="btn sm ${prev ? '' : 'disabled'}" ${prev ? `href="#/test/${id}/q/${prev.n}"` : 'aria-disabled="true"'}>← Prev <span class="kbd">←</span></a>
+      <span class="title">Q${q.n}</span><span class="muted small">${idx + 1} of ${list.length}</span>
+      <a class="btn sm ${next ? '' : 'disabled'}" ${next ? `href="#/test/${id}/q/${next.n}"` : 'aria-disabled="true"'}>Next → <span class="kbd">→</span></a>
+    </div>
+    <div class="qpage">
+      <div class="card">
+        <div class="qmeta">
+          <span class="status ${st}">${STATUS[st].label}</span>
+          ${q.subject ? `<span class="tag">${esc(q.subject)}</span>` : ''}
+          ${q.type ? `<span class="tag">${esc(q.type)}</span>` : ''}
+          ${q.chapter ? `<span class="tag">${esc(q.chapter)}</span>` : ''}
+          ${q.topic ? `<span class="tag">${esc(q.topic)}</span>` : ''}
+          ${q.marks != null ? `<span class="tag">Marks: ${q.marks > 0 ? '+' : ''}${q.marks}</span>` : ''}
+          ${q.time ? `<span class="tag">Time: ${esc(q.time)}</span>` : ''}
+          ${q.bookmarked ? '<span class="tag">Bookmarked on site</span>' : ''}
+        </div>
+        <div class="qimgs">${qImgs}</div>
+        <div class="answers">
+          <div class="box mine ${st}"><span class="muted small">Your answer</span><b>${esc(q.yourAnswer || (st === 'skipped' ? 'Not answered' : '—'))}</b></div>
+          <div class="box"><span class="muted small">Correct answer</span><b>${esc(q.correctAnswer || '—')}</b></div>
+        </div>
+        ${q.images.answerShot ? `<details class="site"><summary>Options / answer as shown on the test site</summary><img class="qimg" src="${imgUrl(id, q.images.answerShot)}" alt="Answer area for question ${q.n}"></details>` : ''}
+        <div class="solution ${showSolution ? '' : 'hidden'}" id="sol">
+          <div class="row"><h2 class="grow">Solution</h2>${q.hasVideoSolution ? '<span class="tag">Video solution on site</span>' : ''}<button class="btn sm" id="togsol">${showSolution ? 'Hide' : 'Show'} solution <span class="kbd">S</span></button></div>
+          <div class="sol-body" style="margin-top:12px">
+            ${q.images.solution.map((f) => `<img class="qimg" src="${imgUrl(id, f)}" alt="Solution ${q.n}">`).join('')}
+            ${q.solutionText ? `<p>${esc(q.solutionText)}</p>` : ''}
+            ${!q.images.solution.length && !q.solutionText ? '<p class="muted">No solution was saved for this question.</p>' : ''}
+          </div>
+        </div>
+      </div>
+
+      <aside class="card side">
+        <div class="row" style="margin-bottom:14px"><h2 class="grow">My analysis</h2><span class="saved" id="saved"></span>
+          <button class="flag ${a.revisit ? 'on' : ''}" id="flag" title="Revisit this question later" aria-pressed="${!!a.revisit}">★</button></div>
+
+        <label class="field"><span>Status</span>
+          <select id="status">${STATUS_ORDER.map((s) => `<option value="${s}" ${st === s ? 'selected' : ''}>${STATUS[s].label}${s === q.status ? ' (from site)' : ''}</option>`).join('')}</select>
+        </label>
+        <div class="grid" style="grid-template-columns:1fr 1fr;gap:10px">
+          <label class="field"><span>Subject</span><input id="subject" type="text" list="dl-subj" value="${esc(q.subject || '')}"></label>
+          <label class="field"><span>Chapter</span><input id="chapter" type="text" list="dl-chap" value="${esc(q.chapter || '')}"></label>
+        </div>
+        <label class="field"><span>Topic</span><input id="topic" type="text" list="dl-topic" value="${esc(q.topic || '')}"></label>
+        <datalist id="dl-subj">${S.subjects.map((s) => `<option value="${esc(s)}">`).join('')}</datalist>
+        <datalist id="dl-chap">${[...allChapters].map((s) => `<option value="${esc(s)}">`).join('')}</datalist>
+        <datalist id="dl-topic">${[...allTopics].map((s) => `<option value="${esc(s)}">`).join('')}</datalist>
+
+        <div class="field"><span class="field-label">What went wrong?</span>
+          <div class="chips" id="mistakes">${S.mistakeTypes.map((m) => `<button class="chip ${(a.mistakes || []).includes(m) ? 'on' : ''}" data-m="${esc(m)}">${esc(m)}</button>`).join('')}</div>
+        </div>
+        <div class="field" style="margin-top:14px"><span class="field-label">How sure were you?</span>
+          <div class="seg" data-key="confidence">${CONFIDENCE.map((x) => `<button class="${a.confidence === x ? 'on' : ''}">${esc(x)}</button>`).join('')}</div>
+        </div>
+        <div class="field" style="margin-top:14px"><span class="field-label">Difficulty (for you)</span>
+          <div class="seg" data-key="difficulty">${DIFFICULTY.map((x) => `<button class="${a.difficulty === x ? 'on' : ''}">${esc(x)}</button>`).join('')}</div>
+        </div>
+
+        <div class="field" style="margin-top:14px"><span class="field-label">Tags</span>
+          <div class="chips" id="tags"></div>
+          <input id="tagin" type="text" list="dl-tags" placeholder="Add a tag and press Enter" style="margin-top:8px">
+          <datalist id="dl-tags">${[...allTags].map((s) => `<option value="${esc(s)}">`).join('')}</datalist>
+        </div>
+
+        <label class="field" style="margin-top:14px"><span>What exactly went wrong</span>
+          <textarea id="notes" rows="4" placeholder="e.g. Took g = 10 but question said 9.8; forgot to consider friction on the incline…">${esc(a.notes || '')}</textarea></label>
+        <label class="field"><span>Correct approach / key takeaway</span>
+          <textarea id="takeaway" rows="3" placeholder="The idea or formula to remember next time">${esc(a.takeaway || '')}</textarea></label>
+        <div class="field"><span class="field-label">Re-attempted on my own?</span>
+          <div class="seg" data-key="reattempt">${REATTEMPT.map((x) => `<button class="${a.reattempt === x ? 'on' : ''}">${esc(x)}</button>`).join('')}</div>
+        </div>
+
+        <div class="row" style="margin-top:18px">
+          <button class="btn ${a.done ? '' : 'primary'} grow" id="done">${a.done ? '✓ Analysed' : 'Mark analysed'}${next ? ' & next →' : ''}</button>
+        </div>
+      </aside>
+    </div>`;
+
+  // --- saving
+  const savedEl = document.getElementById('saved');
+  let pending = {};
+  const flush = async () => {
+    const patch = pending; pending = {};
+    if (!Object.keys(patch).length) return;
+    try { await api.tests.updateQuestion(id, n, patch); savedEl.textContent = 'Saved ✓'; }
+    catch (e) { savedEl.textContent = 'Not saved!'; toast('Could not save: ' + e.message); }
+  };
+  const flushSoon = debounce(flush, 400);
+  const set = (patch) => {
+    if (patch.analysis) { Object.assign(a, patch.analysis); pending.analysis = { ...(pending.analysis || {}), ...patch.analysis }; }
+    for (const k of ['subject', 'chapter', 'topic']) if (k in patch) pending[k] = patch[k];
+    savedEl.textContent = 'Saving…';
+    flushSoon();
+  };
+
+  document.getElementById('status').addEventListener('change', (e) => set({ analysis: { statusOverride: e.target.value === q.status ? null : e.target.value } }));
+  for (const k of ['subject', 'chapter', 'topic']) document.getElementById(k).addEventListener('input', (e) => set({ [k]: e.target.value.trim() || null }));
+  for (const k of ['notes', 'takeaway']) document.getElementById(k).addEventListener('input', (e) => set({ analysis: { [k]: e.target.value } }));
+  document.getElementById('mistakes').addEventListener('click', (e) => {
+    const m = e.target.closest('[data-m]')?.dataset.m; if (!m) return;
+    const cur = new Set(a.mistakes || []); cur.has(m) ? cur.delete(m) : cur.add(m);
+    e.target.closest('[data-m]').classList.toggle('on');
+    set({ analysis: { mistakes: [...cur] } });
+  });
+  document.querySelectorAll('.seg[data-key]').forEach((seg) => seg.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    const key = seg.dataset.key, val = b.textContent;
+    const newVal = a[key] === val ? null : val;
+    seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b && newVal));
+    set({ analysis: { [key]: newVal } });
+  }));
+  document.getElementById('flag').addEventListener('click', (e) => {
+    const on = !a.revisit; e.currentTarget.classList.toggle('on', on); e.currentTarget.setAttribute('aria-pressed', on);
+    set({ analysis: { revisit: on } });
+  });
+
+  const drawTags = () => {
+    document.getElementById('tags').innerHTML = (a.tags || []).map((g) => `<button class="chip on" data-t="${esc(g)}">${esc(g)} <span class="x">✕</span></button>`).join('') || '<span class="muted small">No tags yet</span>';
+  };
+  drawTags();
+  document.getElementById('tags').addEventListener('click', (e) => {
+    const g = e.target.closest('[data-t]')?.dataset.t; if (!g) return;
+    set({ analysis: { tags: (a.tags || []).filter((x) => x !== g) } }); drawTags();
+  });
+  document.getElementById('tagin').addEventListener('keydown', async (e) => {
+    if (e.key !== 'Enter') return;
+    const g = e.target.value.trim(); if (!g) return;
+    e.target.value = '';
+    if (!(a.tags || []).includes(g)) { set({ analysis: { tags: [...(a.tags || []), g] } }); drawTags(); }
+    const s = await settings(); if (!s.tags.includes(g)) await saveSettings({ ...s, tags: [...s.tags, g] });
+  });
+
+  const toggleSol = () => {
+    showSolution = !showSolution; localStorage.setItem('jta-show-solution', showSolution ? '1' : '0');
+    document.getElementById('sol').classList.toggle('hidden', !showSolution);
+    document.getElementById('togsol').innerHTML = `${showSolution ? 'Hide' : 'Show'} solution <span class="kbd">S</span>`;
+  };
+  document.getElementById('togsol').addEventListener('click', toggleSol);
+
+  document.getElementById('done').addEventListener('click', async () => {
+    set({ analysis: { done: true } }); await flush();
+    if (next) location.hash = `#/test/${id}/q/${next.n}`; else { toast('All done for this list!'); route(); }
+  });
+
+  const onKey = (e) => {
+    if (e.target.matches('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === 'ArrowLeft' && prev) location.hash = `#/test/${id}/q/${prev.n}`;
+    else if (e.key === 'ArrowRight' && next) location.hash = `#/test/${id}/q/${next.n}`;
+    else if (e.key.toLowerCase() === 's') toggleSol();
+  };
+  document.addEventListener('keydown', onKey);
+  window.scrollTo(0, 0);
+  return () => { document.removeEventListener('keydown', onKey); flush(); };
+}
+
+// ---------------------------------------------------------------- revision bank
+const revF = { test: '', subject: '', status: 'notcorrect', mistake: '', tag: '', revisit: false, q: '' };
+async function viewRevision() {
+  const tests = await api.tests.all();
+  const items = tests.flatMap((t) => t.questions.map((q) => ({ t, q })));
+  const subjects = [...new Set(items.map(({ q }) => subjectOf(q)))];
+  const mistakes = [...new Set(items.flatMap(({ q }) => q.analysis?.mistakes || []))];
+  const tags = [...new Set(items.flatMap(({ q }) => q.analysis?.tags || []))];
+  const opt = (v, cur, label = v) => `<option value="${esc(v)}" ${cur === v ? 'selected' : ''}>${esc(label)}</option>`;
+
+  $view.innerHTML = `
+    <div class="page-head"><h1>Revision bank</h1><span class="muted">Every question from every test, filtered the way you want to revise.</span></div>
+    <div class="grid cols-2" style="margin-bottom:16px">
+      <div class="card"><h2 style="margin-bottom:12px">Mistakes across all tests</h2>${barList(tally(items.map((x) => x.q), (q) => q.analysis?.mistakes), { empty: 'No mistakes tagged yet.' })}</div>
+      <div class="card"><h2 style="margin-bottom:12px">Weakest chapters across all tests</h2>${barList(tally(items.map((x) => x.q).filter((q) => statusOf(q) !== 'correct'), (q) => q.chapter || q.topic).slice(0, 8), { empty: 'No chapter info yet.' })}</div>
+    </div>
+    <div class="filters card">
+      <label>Test<select id="r-test"><option value="">All tests</option>${tests.map((t) => opt(t.id, revF.test, t.name)).join('')}</select></label>
+      <label>Subject<select id="r-subject"><option value="">All</option>${subjects.map((s) => opt(s, revF.subject)).join('')}</select></label>
+      <label>Status<select id="r-status">${opt('', revF.status, 'All')}${opt('notcorrect', revF.status, 'Wrong + skipped')}${STATUS_ORDER.map((s) => opt(s, revF.status, STATUS[s].label)).join('')}</select></label>
+      <label>Mistake<select id="r-mistake"><option value="">Any</option>${mistakes.map((s) => opt(s, revF.mistake)).join('')}</select></label>
+      <label>Tag<select id="r-tag"><option value="">Any</option>${tags.map((s) => opt(s, revF.tag)).join('')}</select></label>
+      <label>Search<input id="r-q" type="text" placeholder="notes, topic…" value="${esc(revF.q)}"></label>
+      <label class="row" style="flex-direction:row;align-items:center"><input type="checkbox" id="r-revisit" ${revF.revisit ? 'checked' : ''} style="width:auto"> ★ Revisit only</label>
+    </div>
+    <div class="muted small" id="r-count" style="margin:12px 0"></div>
+    <div class="rev-cards" id="r-list"></div>`;
+
+  const draw = () => {
+    const ql = revF.q.toLowerCase();
+    const list = items.filter(({ t, q }) => {
+      const s = statusOf(q), a = q.analysis || {};
+      return (!revF.test || t.id === revF.test)
+        && (!revF.subject || subjectOf(q) === revF.subject)
+        && (!revF.status || (revF.status === 'notcorrect' ? s !== 'correct' : s === revF.status))
+        && (!revF.mistake || (a.mistakes || []).includes(revF.mistake))
+        && (!revF.tag || (a.tags || []).includes(revF.tag))
+        && (!revF.revisit || a.revisit)
+        && (!ql || [q.topic, q.chapter, q.subject, a.notes, a.takeaway, ...(a.tags || [])].join(' ').toLowerCase().includes(ql));
+    });
+    document.getElementById('r-count').textContent = `${list.length} question${list.length === 1 ? '' : 's'}`;
+    document.getElementById('r-list').innerHTML = list.slice(0, 300).map(({ t, q }) => {
+      const a = q.analysis || {}, s = statusOf(q);
+      const thumb = q.images.question[0] || q.images.questionShot;
+      return `<a class="card rev-card" href="#/test/${t.id}/q/${q.n}">
+        <div class="thumb">${thumb ? `<img src="${imgUrl(t.id, thumb)}" alt="" loading="lazy">` : ''}</div>
+        <div class="body">
+          <div class="row"><span class="status ${s}">${STATUS[s].label}</span><span class="grow"></span>${a.revisit ? '<span style="color:#f5a400">★</span>' : ''}<span class="muted small">Q${q.n} · ${esc(t.name)}</span></div>
+          <div class="chips" style="margin-top:8px">${[q.subject, q.chapter || q.topic, ...(a.mistakes || []), ...(a.tags || [])].filter(Boolean).map((x) => `<span class="tag">${esc(x)}</span>`).join('')}</div>
+          ${a.notes ? `<div class="note">${esc(a.notes)}</div>` : ''}
+        </div></a>`;
+    }).join('') || '<p class="muted">No questions match.</p>';
+  };
+  draw();
+  const bind = (elId, key, prop = 'value') => document.getElementById(elId).addEventListener(prop === 'checked' ? 'change' : 'input', (e) => { revF[key] = e.target[prop]; draw(); });
+  bind('r-test', 'test'); bind('r-subject', 'subject'); bind('r-status', 'status'); bind('r-mistake', 'mistake'); bind('r-tag', 'tag'); bind('r-q', 'q'); bind('r-revisit', 'revisit', 'checked');
+}
+
+// ---------------------------------------------------------------- settings
+async function viewSettings() {
+  const S = await settings();
+  const dataPath = await api.data.path();
+  const listEditor = (key, title, hint) => `
+    <div class="card">
+      <h2>${title}</h2><p class="muted small">${hint}</p>
+      <div class="chips" style="margin:10px 0">${S[key].map((x) => `<button class="chip" data-del="${key}" data-v="${esc(x)}">${esc(x)} <span class="x">✕</span></button>`).join('')}</div>
+      <div class="row"><input type="text" id="add-${key}" placeholder="Add new…" style="max-width:260px"><button class="btn sm" data-add="${key}">Add</button></div>
+    </div>`;
+  $view.innerHTML = `
+    <div class="page-head"><h1>Settings</h1></div>
+    <div class="grid cols-2">
+      ${listEditor('mistakeTypes', 'Mistake types', 'The reasons you can pick under "What went wrong?".')}
+      ${listEditor('tags', 'Suggested tags', 'Quick suggestions when tagging a question. You can still type any new tag.')}
+      ${listEditor('subjects', 'Subjects', 'Used for suggestions and the "Assign subjects" tool.')}
+      <div class="card">
+        <h2>Your data</h2>
+        <p class="muted small">Everything is stored on this computer only:<br><code>${esc(dataPath)}</code></p>
+        <div class="row" style="margin-top:10px">
+          <button class="btn" id="exp">Export backup</button>
+          <button class="btn" id="imp">Import backup</button>
+          <button class="btn" id="open">Open data folder</button>
+        </div>
+        <p class="muted small" style="margin-top:14px">A backup file contains all tests, images and notes. Use it to move to another computer.</p>
+        <h2 style="margin-top:20px">Test website login</h2>
+        <p class="muted small">The import window remembers your login. Log out here to switch accounts.</p>
+        <button class="btn danger" id="logout">Log out of test website</button>
+      </div>
+    </div>`;
+  $view.addEventListener('click', onClick);
+  async function onClick(e) {
+    const del = e.target.closest('[data-del]');
+    if (del) { const k = del.dataset.del; await saveSettings({ ...SETTINGS, [k]: SETTINGS[k].filter((x) => x !== del.dataset.v) }); return route(); }
+    const add = e.target.closest('[data-add]');
+    if (add) {
+      const k = add.dataset.add, v = document.getElementById('add-' + k).value.trim();
+      if (v && !SETTINGS[k].includes(v)) { await saveSettings({ ...SETTINGS, [k]: [...SETTINGS[k], v] }); route(); }
+    }
+  }
+  document.getElementById('exp').addEventListener('click', async () => { const p = await api.backup.export(); if (p) toast('Backup saved'); });
+  document.getElementById('imp').addEventListener('click', async () => {
+    try { const r = await api.backup.import(); if (r) { SETTINGS = null; toast(`Imported ${r.added} test(s)${r.skipped ? `, ${r.skipped} already existed` : ''}`); } }
+    catch (e) { toast(e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); }
+  });
+  document.getElementById('open').addEventListener('click', () => api.data.openFolder());
+  document.getElementById('logout').addEventListener('click', async () => { await api.platformLogout(); toast('Logged out of the test website'); });
+  return () => $view.removeEventListener('click', onClick);
+}
+
+route();

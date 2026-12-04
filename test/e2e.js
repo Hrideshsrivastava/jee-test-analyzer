@@ -1,0 +1,89 @@
+// End-to-end check, run inside Electron:  npm test
+// Starts the fixture site, imports it with the real importer, checks the saved
+// data, then screenshots the main screens into test/output/.
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+const { app } = require('electron');
+const fixture = require('./fixture/server');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+module.exports = async function e2e({ importer, store, getWin }) {
+  const out = path.join(__dirname, 'output');
+  fs.mkdirSync(out, { recursive: true });
+  let code = 0;
+  const server = await fixture.start(4567);
+  try {
+    const progress = [];
+    importer.send = (ch, p) => { progress.push(p.msg); console.log('  [import]', p.msg); };
+    const r = await importer.run('http://127.0.0.1:4567/solutions');
+    const t = store.getTest(r.id);
+
+    assert.strictEqual(t.questions.length, fixture.index.length, 'question count');
+    assert.strictEqual(t.name, 'Fixture AITS Mock Test 1', 'test name from page data');
+    fixture.index.forEach((src, i) => {
+      const q = t.questions[i];
+      assert.strictEqual(q.n, src.n);
+      assert.strictEqual(q.status, fixture.STATUSES[i].toLowerCase(), `status q${q.n}`);
+      assert.strictEqual(q.subject, src.subject, `subject q${q.n}`);
+      assert.strictEqual(q.topic, 'Topic ' + src.n, `topic q${q.n}`);
+      assert.ok(q.chapter && q.chapter.startsWith(src.subject), `chapter q${q.n}`);
+      assert.strictEqual(q.images.question.length, 1, `question image q${q.n}`);
+      assert.strictEqual(q.images.solution.length, 1, `solution image q${q.n}`);
+      assert.ok(q.sources.question[0].includes(src.q), `right question image q${q.n}`);
+      assert.ok(q.sources.solution[0].includes(src.s), `right solution image q${q.n}`);
+      for (const f of [...q.images.question, ...q.images.solution]) assert.ok(fs.statSync(store.resolveImage(t.id, f)).size > 500, 'image file saved');
+      assert.ok(q.images.answerShot, `answer screenshot q${q.n}`);
+    });
+    const q2 = t.questions[1];
+    assert.strictEqual(q2.type, 'Numeric'); assert.strictEqual(q2.correctAnswer, '13'); assert.strictEqual(q2.yourAnswer, '7');
+    assert.strictEqual(q2.marks, -1); assert.strictEqual(q2.timeSec, 82); assert.strictEqual(q2.bookmarked, true);
+    assert.strictEqual(t.questions[0].marks, 4); assert.strictEqual(t.questions[0].yourAnswer, 'B');
+    assert.strictEqual(t.questions[2].yourAnswer, null);
+    console.log('✓ import checks passed');
+
+    // Add some analysis so the screenshots show real content.
+    store.updateQuestion(t.id, 2, { analysis: { mistakes: ['Calculation error', 'Time pressure'], tags: ['Revise'], notes: 'Sign error while integrating.', confidence: '50-50', revisit: true, done: true } });
+    store.updateQuestion(t.id, 6, { analysis: { mistakes: ['Concept gap'], notes: 'Did not know about inductive effect order.' } });
+    store.updateQuestion(t.id, 3, { analysis: { mistakes: ['Time pressure'] } });
+
+    const win = getWin();
+    const shoot = async (hash, name) => {
+      await win.webContents.executeJavaScript(`location.hash = ${JSON.stringify(hash)}`);
+      await sleep(900);
+      const err = await win.webContents.executeJavaScript(`document.querySelector('.empty h2')?.textContent || ''`);
+      assert.ok(!/went wrong/i.test(err), `page ${hash} rendered without error`);
+      fs.writeFileSync(path.join(out, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    };
+    await shoot('#/', 'home');
+    await shoot(`#/test/${t.id}`, 'overview');
+    await shoot(`#/test/${t.id}/q/2`, 'question');
+    await win.webContents.executeJavaScript(`document.getElementById('togsol').click()`);
+    await sleep(300);
+    fs.writeFileSync(path.join(out, 'question-solution.png'), (await win.webContents.capturePage()).toPNG());
+    await shoot('#/revision', 'revision');
+    await shoot('#/settings', 'settings');
+
+    // UI save round-trip: toggle a mistake chip and check it lands on disk.
+    await win.webContents.executeJavaScript(`location.hash = '#/test/${t.id}/q/5'`); await sleep(700);
+    await win.webContents.executeJavaScript(`document.querySelector('[data-m="Silly mistake"]').click(); document.getElementById('notes').value='typed note'; document.getElementById('notes').dispatchEvent(new Event('input'))`);
+    await sleep(900);
+    const q5 = store.getTest(t.id).questions[4];
+    assert.deepStrictEqual(q5.analysis.mistakes, ['Silly mistake']); assert.strictEqual(q5.analysis.notes, 'typed note');
+    console.log('✓ UI save checks passed');
+
+    // Backup round trip
+    const dump = store.exportAll();
+    assert.strictEqual(dump.tests.length, 1);
+    assert.ok(Object.keys(dump.tests[0].images).length >= fixture.index.length * 2);
+    console.log('✓ backup export ok');
+    console.log('Screenshots in', out);
+  } catch (e) {
+    console.error('✗ E2E FAILED:', e);
+    code = 1;
+  } finally {
+    server.close();
+    app.exit(code);
+  }
+};
