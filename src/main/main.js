@@ -55,6 +55,9 @@ app.whenReady().then(() => {
   h('tests:all', () => store.listTests());
   h('tests:save', (t) => store.saveTest(t));
   h('tests:updateQuestion', (id, n, patch) => store.updateQuestion(id, n, patch));
+  h('att:add', (id, n, att) => store.addAttachment(id, n, att));
+  h('att:update', (id, n, attId, patch) => store.updateAttachment(id, n, attId, patch));
+  h('att:remove', (id, n, attId) => store.removeAttachment(id, n, attId));
   h('tests:delete', async (id) => {
     const r = await dialog.showMessageBox(mainWin, { type: 'warning', buttons: ['Delete', 'Cancel'], defaultId: 1, cancelId: 1, message: 'Delete this test and all your notes for it?', detail: 'This cannot be undone. Export a backup first if you are unsure.' });
     if (r.response !== 0) return false;

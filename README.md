@@ -8,6 +8,7 @@ status (correct / incorrect / skipped), marks, time and topic **on your computer
 go through each question and record what went wrong.
 
 - **One question at a time.** Each question is shown on its own, with your answer next to the correct one. The solution stays hidden until you press **S**, so you can try the question again first.
+- **Your own images per question:** paste screenshots with Ctrl+V, drag in photos of your rough work, or pick image files. Each image gets its own note, and you can click it to view full size.
 - **What went wrong:** mistake types (concept gap, silly mistake, calculation error, time pressure, …), how sure you were, difficulty, tags, free-text notes, a key takeaway, a "revisit" star, and whether you re-solved it on your own.
 - **Test overview:** score, accuracy, time spent, a subject-wise table, why marks were lost, and your weakest chapters.
 - **Revision bank:** every question from every test, filtered by subject, status, mistake type, tag, or the revisit star, plus a text search.

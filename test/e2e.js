@@ -73,6 +73,35 @@ module.exports = async function e2e({ importer, store, getWin }) {
     assert.deepStrictEqual(q5.analysis.mistakes, ['Silly mistake']); assert.strictEqual(q5.analysis.notes, 'typed note');
     console.log('✓ UI save checks passed');
 
+    // Paste a screenshot (Ctrl+V) and write a note on it.
+    await win.webContents.executeJavaScript(`(async () => {
+      const c = document.createElement('canvas'); c.width = 400; c.height = 220;
+      const g = c.getContext('2d'); g.fillStyle = '#fff8d6'; g.fillRect(0, 0, 400, 220); g.fillStyle = '#333'; g.font = '20px sans-serif';
+      g.fillText('My rough work: v = u + at', 20, 60); g.fillText('forgot friction term!', 20, 110);
+      const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+      const dt = new DataTransfer(); dt.items.add(new File([blob], 'shot.png', { type: 'image/png' }));
+      document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true }));
+    })()`);
+    await sleep(1200);
+    let atts = store.getTest(t.id).questions[4].analysis.attachments || [];
+    assert.strictEqual(atts.length, 1, 'pasted image saved');
+    assert.ok(fs.statSync(store.resolveImage(t.id, atts[0].file)).size > 500, 'pasted image file on disk');
+    await win.webContents.executeJavaScript(`(() => { const ta = document.querySelector('[data-cap]'); ta.value = 'Forgot the friction term here'; ta.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await sleep(900);
+    atts = store.getTest(t.id).questions[4].analysis.attachments;
+    assert.strictEqual(atts[0].caption, 'Forgot the friction term here', 'image note saved');
+    await win.webContents.executeJavaScript(`document.getElementById('attach-card').scrollIntoView()`);
+    await sleep(300);
+    fs.writeFileSync(path.join(out, 'question-attachments.png'), (await win.webContents.capturePage()).toPNG());
+    // Notes written in the sidebar after pasting must not wipe the attachment.
+    await win.webContents.executeJavaScript(`document.getElementById('takeaway').value='use f = μN'; document.getElementById('takeaway').dispatchEvent(new Event('input'))`);
+    await sleep(900);
+    const q5b = store.getTest(t.id).questions[4];
+    assert.strictEqual(q5b.analysis.attachments.length, 1); assert.strictEqual(q5b.analysis.takeaway, 'use f = μN');
+    store.removeAttachment(t.id, 5, atts[0].id);
+    assert.strictEqual(store.getTest(t.id).questions[4].analysis.attachments.length, 0, 'attachment removed');
+    console.log('✓ paste-image checks passed');
+
     // Backup round trip
     const dump = store.exportAll();
     assert.strictEqual(dump.tests.length, 1);

@@ -22,7 +22,7 @@ const statusOf = (q) => q.analysis?.statusOverride || q.status || 'skipped';
 const subjectOf = (q) => q.subject || 'Unassigned';
 const isAnalysed = (q) => {
   const a = q.analysis || {};
-  return !!(a.done || (a.mistakes && a.mistakes.length) || (a.notes && a.notes.trim()) || (a.tags && a.tags.length));
+  return !!(a.done || (a.mistakes && a.mistakes.length) || (a.notes && a.notes.trim()) || (a.tags && a.tags.length) || (a.attachments && a.attachments.length));
 };
 const fmtTime = (sec) => {
   if (sec == null) return '—';
@@ -446,6 +446,7 @@ async function viewQuestion(id, nStr) {
       <a class="btn sm ${next ? '' : 'disabled'}" ${next ? `href="#/test/${id}/q/${next.n}"` : 'aria-disabled="true"'}>Next → <span class="kbd">→</span></a>
     </div>
     <div class="qpage">
+      <div class="stack" style="min-width:0">
       <div class="card">
         <div class="qmeta">
           <span class="status ${st}">${STATUS[st].label}</span>
@@ -471,6 +472,17 @@ async function viewQuestion(id, nStr) {
             ${!q.images.solution.length && !q.solutionText ? '<p class="muted">No solution was saved for this question.</p>' : ''}
           </div>
         </div>
+      </div>
+
+      <div class="card" id="attach-card">
+        <div class="row" style="margin-bottom:6px">
+          <h2 class="grow">My screenshots &amp; images</h2>
+          <button class="btn sm" id="att-pick">+ Add image</button>
+          <input type="file" id="att-file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+        </div>
+        <p class="muted small" style="margin:0 0 12px">Rough work, a better solution from YouTube or a book, your own diagram… <b>Paste with Ctrl+V</b> anywhere on this page, drag images here, or click <b>+ Add image</b>.</p>
+        <div id="att-drop" class="att-drop"><div id="att-list" class="att-list"></div></div>
+      </div>
       </div>
 
       <aside class="card side">
@@ -585,6 +597,60 @@ async function viewQuestion(id, nStr) {
     if (next) location.hash = `#/test/${id}/q/${next.n}`; else { toast('All done for this list!'); route(); }
   });
 
+  // --- attachments (pasted / dropped / picked images, each with its own note)
+  let atts = a.attachments || [];
+  const attList = document.getElementById('att-list');
+  const drawAtts = () => {
+    attList.innerHTML = atts.length ? atts.map((x) => `
+      <figure class="att" data-id="${esc(x.id)}">
+        <button class="att-img" data-view="${esc(x.id)}" title="Click to view full size"><img src="${imgUrl(id, x.file)}" alt="${esc(x.caption || 'Attached image')}"></button>
+        <figcaption>
+          <textarea rows="2" data-cap="${esc(x.id)}" placeholder="Note about this image…">${esc(x.caption || '')}</textarea>
+          <div class="row"><span class="muted small grow">${esc(fmtDate(x.addedAt))}</span><button class="btn sm ghost danger" data-rm="${esc(x.id)}">Delete</button></div>
+        </figcaption>
+      </figure>`).join('') : '<div class="att-empty">No images yet. Press <span class="kbd">Ctrl</span>+<span class="kbd">V</span> to paste a screenshot.</div>';
+  };
+  drawAtts();
+  const readFile = (file) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(file); });
+  const addFiles = async (files) => {
+    const imgs = [...files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type));
+    if (!imgs.length) return toast('Only PNG, JPG, GIF or WebP images can be added');
+    for (const f of imgs) {
+      try { atts = await api.attachments.add(id, n, { data: await readFile(f), mime: f.type }); }
+      catch (e) { toast(String(e.message).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); }
+    }
+    a.attachments = atts; drawAtts();
+    toast(imgs.length === 1 ? 'Image added' : `${imgs.length} images added`);
+    attList.querySelector('.att:last-child textarea')?.focus();
+  };
+  const onPaste = (e) => {
+    const files = [...(e.clipboardData?.items || [])].filter((i) => i.kind === 'file' && i.type.startsWith('image/')).map((i) => i.getAsFile()).filter(Boolean);
+    if (files.length) { e.preventDefault(); addFiles(files); }
+  };
+  document.addEventListener('paste', onPaste);
+  document.getElementById('att-pick').addEventListener('click', () => document.getElementById('att-file').click());
+  document.getElementById('att-file').addEventListener('change', (e) => { addFiles(e.target.files); e.target.value = ''; });
+  const card = document.getElementById('attach-card');
+  card.addEventListener('dragover', (e) => { e.preventDefault(); card.classList.add('dragging'); });
+  card.addEventListener('dragleave', (e) => { if (!card.contains(e.relatedTarget)) card.classList.remove('dragging'); });
+  card.addEventListener('drop', (e) => { e.preventDefault(); card.classList.remove('dragging'); addFiles(e.dataTransfer.files); });
+  const saveCap = debounce(async (attId, caption) => {
+    try { atts = await api.attachments.update(id, n, attId, { caption }); a.attachments = atts; savedEl.textContent = 'Saved ✓'; }
+    catch { savedEl.textContent = 'Not saved!'; }
+  }, 400);
+  attList.addEventListener('input', (e) => { const c = e.target.dataset.cap; if (c) { savedEl.textContent = 'Saving…'; saveCap(c, e.target.value); } });
+  attList.addEventListener('click', async (e) => {
+    const rm = e.target.closest('[data-rm]')?.dataset.rm;
+    if (rm) {
+      if (!confirm('Delete this image?')) return;
+      atts = await api.attachments.remove(id, n, rm); a.attachments = atts; drawAtts(); return;
+    }
+    const v = e.target.closest('[data-view]')?.dataset.view;
+    const x = v && atts.find((z) => z.id === v);
+    if (x) modal(`<img src="${imgUrl(id, x.file)}" alt="" style="max-width:100%;display:block;margin:0 auto;background:#fff;border-radius:8px">${x.caption ? `<p style="white-space:pre-wrap">${esc(x.caption)}</p>` : ''}<div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" data-close>Close</button></div>`,
+      (m, close) => { m.classList.add('wide'); m.querySelector('[data-close]').addEventListener('click', close); });
+  });
+
   const onKey = (e) => {
     if (e.target.matches('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'ArrowLeft' && prev) location.hash = `#/test/${id}/q/${prev.n}`;
@@ -593,7 +659,7 @@ async function viewQuestion(id, nStr) {
   };
   document.addEventListener('keydown', onKey);
   window.scrollTo(0, 0);
-  return () => { document.removeEventListener('keydown', onKey); flush(); };
+  return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('paste', onPaste); flush(); };
 }
 
 // ---------------------------------------------------------------- revision bank
@@ -618,7 +684,7 @@ async function viewRevision() {
       <label>Status<select id="r-status">${opt('', revF.status, 'All')}${opt('notcorrect', revF.status, 'Wrong + skipped')}${STATUS_ORDER.map((s) => opt(s, revF.status, STATUS[s].label)).join('')}</select></label>
       <label>Mistake<select id="r-mistake"><option value="">Any</option>${mistakes.map((s) => opt(s, revF.mistake)).join('')}</select></label>
       <label>Tag<select id="r-tag"><option value="">Any</option>${tags.map((s) => opt(s, revF.tag)).join('')}</select></label>
-      <label>Search<input id="r-q" type="text" placeholder="notes, topic…" value="${esc(revF.q)}"></label>
+      <label>Search<input id="r-q" type="text" placeholder="notes, topic, image notes…" value="${esc(revF.q)}"></label>
       <label class="row" style="flex-direction:row;align-items:center"><input type="checkbox" id="r-revisit" ${revF.revisit ? 'checked' : ''} style="width:auto"> ★ Revisit only</label>
     </div>
     <div class="muted small" id="r-count" style="margin:12px 0"></div>
@@ -634,7 +700,7 @@ async function viewRevision() {
         && (!revF.mistake || (a.mistakes || []).includes(revF.mistake))
         && (!revF.tag || (a.tags || []).includes(revF.tag))
         && (!revF.revisit || a.revisit)
-        && (!ql || [q.topic, q.chapter, q.subject, a.notes, a.takeaway, ...(a.tags || [])].join(' ').toLowerCase().includes(ql));
+        && (!ql || [q.topic, q.chapter, q.subject, a.notes, a.takeaway, ...(a.tags || []), ...(a.attachments || []).map((x) => x.caption)].join(' ').toLowerCase().includes(ql));
     });
     document.getElementById('r-count').textContent = `${list.length} question${list.length === 1 ? '' : 's'}`;
     document.getElementById('r-list').innerHTML = list.slice(0, 300).map(({ t, q }) => {
@@ -643,7 +709,7 @@ async function viewRevision() {
       return `<a class="card rev-card" href="#/test/${t.id}/q/${q.n}">
         <div class="thumb">${thumb ? `<img src="${imgUrl(t.id, thumb)}" alt="" loading="lazy">` : ''}</div>
         <div class="body">
-          <div class="row"><span class="status ${s}">${STATUS[s].label}</span><span class="grow"></span>${a.revisit ? '<span style="color:#f5a400">★</span>' : ''}<span class="muted small">Q${q.n} · ${esc(t.name)}</span></div>
+          <div class="row"><span class="status ${s}">${STATUS[s].label}</span><span class="grow"></span>${(a.attachments || []).length ? `<span class="muted small" title="Your images">📎 ${a.attachments.length}</span>` : ''}${a.revisit ? '<span style="color:#f5a400">★</span>' : ''}<span class="muted small">Q${q.n} · ${esc(t.name)}</span></div>
           <div class="chips" style="margin-top:8px">${[q.subject, q.chapter || q.topic, ...(a.mistakes || []), ...(a.tags || [])].filter(Boolean).map((x) => `<span class="tag">${esc(x)}</span>`).join('')}</div>
           ${a.notes ? `<div class="note">${esc(a.notes)}</div>` : ''}
         </div></a>`;

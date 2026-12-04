@@ -250,3 +250,15 @@ details.site summary { cursor: pointer; color: var(--text-2); font-size: 13px; m
 }
 .btn.disabled { opacity: .4; pointer-events: none; }
 .filters input[type=checkbox] { min-width: 0; width: auto; }
+
+/* ---------- user attachments ---------- */
+.att-drop { border: 2px dashed transparent; border-radius: 10px; transition: border-color .15s, background .15s; }
+#attach-card.dragging .att-drop { border-color: var(--accent); background: var(--accent-soft); }
+.att-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.att { margin: 0; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--surface); }
+.att-img { display: block; width: 100%; height: 170px; padding: 0; border: none; border-bottom: 1px solid var(--border); background: #fff; cursor: zoom-in; overflow: hidden; }
+.att-img img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.att figcaption { padding: 8px; }
+.att textarea { min-height: 48px; font-size: 13px; margin-bottom: 4px; }
+.att-empty { grid-column: 1 / -1; padding: 26px; text-align: center; color: var(--text-3); border: 2px dashed var(--border); border-radius: 10px; }
+.modal.wide { width: min(1100px, 100%); }

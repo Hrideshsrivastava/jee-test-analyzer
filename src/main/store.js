@@ -72,6 +72,46 @@ class Store {
     return q;
   }
 
+  /** Save a user-added image (pasted screenshot, photo of rough work…) for a question. */
+  addAttachment(id, n, { data, mime, caption = '' }) {
+    const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }[mime];
+    if (!ext) throw new Error('Only PNG, JPG, GIF or WebP images can be added.');
+    const buf = Buffer.from(data, 'base64');
+    if (buf.length > 25 * 1024 * 1024) throw new Error('Image is too large (max 25 MB).');
+    const t = this.getTest(id);
+    const q = t.questions.find((x) => x.n === n);
+    if (!q) throw new Error('No question ' + n);
+    const attId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const file = `u${n}-${attId}.${ext}`;
+    fs.writeFileSync(path.join(this.imageDir(id), file), buf);
+    q.analysis = q.analysis || {};
+    q.analysis.attachments = [...(q.analysis.attachments || []), { id: attId, file, caption, addedAt: new Date().toISOString() }];
+    this.saveTest(t);
+    return q.analysis.attachments;
+  }
+
+  updateAttachment(id, n, attId, patch) {
+    const t = this.getTest(id);
+    const q = t.questions.find((x) => x.n === n);
+    const att = q?.analysis?.attachments?.find((a) => a.id === attId);
+    if (!att) throw new Error('Attachment not found');
+    if (typeof patch.caption === 'string') att.caption = patch.caption;
+    this.saveTest(t);
+    return q.analysis.attachments;
+  }
+
+  removeAttachment(id, n, attId) {
+    const t = this.getTest(id);
+    const q = t.questions.find((x) => x.n === n);
+    const list = q?.analysis?.attachments || [];
+    const att = list.find((a) => a.id === attId);
+    if (!att) return list;
+    fs.rmSync(this.resolveImage(id, att.file), { force: true });
+    q.analysis.attachments = list.filter((a) => a.id !== attId);
+    this.saveTest(t);
+    return q.analysis.attachments;
+  }
+
   deleteTest(id) {
     fs.rmSync(path.join(this.testsDir, this.safeId(id) + '.json'), { force: true });
     fs.rmSync(path.join(this.imagesDir, id), { recursive: true, force: true });
