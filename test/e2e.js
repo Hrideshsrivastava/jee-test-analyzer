@@ -145,6 +145,17 @@ module.exports = async function e2e({ importer, store, getWin }) {
     await win.webContents.executeJavaScript(`document.getElementById('attach-card').scrollIntoView()`);
     await sleep(300);
     fs.writeFileSync(path.join(out, 'question-attachments.png'), (await win.webContents.capturePage()).toPNG());
+    // Wide windows show the question and the student's own images side by side; narrower ones stack them.
+    for (const [w, h, side] of [[1920, 1080, true], [1440, 900, true], [1280, 800, false]]) {
+      win.setContentSize(w, h); await sleep(600);
+      await win.webContents.executeJavaScript(`window.scrollTo(0, 0)`); await sleep(200);
+      const cols = await win.webContents.executeJavaScript(`getComputedStyle(document.querySelector('.qcols')).gridTemplateColumns.split(' ').length`);
+      const top = await win.webContents.executeJavaScript(`Math.abs(document.getElementById('attach-card').getBoundingClientRect().top - document.querySelector('.qcols > .card').getBoundingClientRect().top) < 2`);
+      assert.strictEqual(side && cols === 2 && top || !side && !top, true, `layout at ${w}px is ${side ? 'side by side' : 'stacked'}`);
+      fs.writeFileSync(path.join(out, `question-${w}.png`), (await win.webContents.capturePage()).toPNG());
+    }
+    win.setContentSize(1360, 880); await sleep(400);
+    console.log('✓ side-by-side layout checks passed (1920, 1440 split; 1280 stacked)');
     // Notes written in the sidebar after pasting must not wipe the attachment.
     await win.webContents.executeJavaScript(`document.getElementById('takeaway').value='use f = μN'; document.getElementById('takeaway').dispatchEvent(new Event('input'))`);
     await sleep(900);

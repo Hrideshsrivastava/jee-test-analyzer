@@ -517,7 +517,7 @@ async function viewQuestion(id, nStr) {
       <a class="btn sm ${next ? '' : 'disabled'}" ${next ? `href="#/test/${id}/q/${next.n}"` : 'aria-disabled="true"'}>Next → <span class="kbd">→</span></a>
     </div>
     <div class="qpage">
-      <div class="stack" style="min-width:0">
+      <div class="qcols">
       <div class="card">
         <div class="qmeta">
           <span class="status ${st}">${STATUS[st].label}</span>

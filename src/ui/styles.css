@@ -194,6 +194,8 @@ table.data tr.click:hover td { background: var(--surface-2); }
 
 /* ---------- question page ---------- */
 .qpage { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 20px; align-items: start; }
+.qcols { min-width: 0; }
+.qcols > * + * { margin-top: 16px; }
 .qnav { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
 .qnav .title { font-weight: 700; font-size: 18px; margin: 0 6px; }
 .qmeta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
@@ -275,3 +277,15 @@ details.site summary { cursor: pointer; color: var(--text-2); font-size: 13px; m
 .topic-table thead th { position: sticky; top: 0; background: var(--surface); }
 table.data tr.sel td { background: var(--accent-soft); }
 table.data tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); font-weight: 600; }
+
+/* ---------- question page, wide screens: question and my images side by side ---------- */
+@media (min-width: 1400px) {
+  main:has(> .qpage) { max-width: 2200px; }
+  .qpage { grid-template-columns: minmax(0, 1fr) 340px; }
+  .qcols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  .qcols > * + * { margin-top: 0; }
+  .qcols #attach-card { position: sticky; top: 76px; max-height: calc(100vh - 96px); overflow: auto; }
+  .qcols .att-list { grid-template-columns: 1fr; }
+  .qcols .att-img { height: auto; }
+  .qcols .att-img img { height: auto; max-height: 70vh; }
+}
