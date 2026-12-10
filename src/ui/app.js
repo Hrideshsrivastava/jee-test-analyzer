@@ -512,9 +512,9 @@ async function viewQuestion(id, nStr) {
       <a class="btn ghost" href="#/test/${id}">← ${esc(t.name)}</a>
       <span class="grow"></span>
       ${filterLabel ? `<span class="tag">Showing: ${esc(filterLabel)}</span>` : ''}
-      <a class="btn sm ${prev ? '' : 'disabled'}" ${prev ? `href="#/test/${id}/q/${prev.n}"` : 'aria-disabled="true"'}>← Prev <span class="kbd">←</span></a>
+      <a class="btn sm top-nav ${prev ? '' : 'disabled'}" ${prev ? `href="#/test/${id}/q/${prev.n}"` : 'aria-disabled="true"'}>← Prev <span class="kbd">←</span></a>
       <span class="title">Q${q.n}</span><span class="muted small">${idx + 1} of ${list.length}</span>
-      <a class="btn sm ${next ? '' : 'disabled'}" ${next ? `href="#/test/${id}/q/${next.n}"` : 'aria-disabled="true"'}>Next → <span class="kbd">→</span></a>
+      <a class="btn sm top-nav ${next ? '' : 'disabled'}" ${next ? `href="#/test/${id}/q/${next.n}"` : 'aria-disabled="true"'}>Next → <span class="kbd">→</span></a>
     </div>
     <div class="qpage">
       <div class="qcols">
@@ -550,17 +550,14 @@ async function viewQuestion(id, nStr) {
         </div>
         <p class="muted small" style="margin:0 0 12px">Rough work, a better solution from YouTube or a book, your own diagram… <b>Paste with Ctrl+V</b> anywhere on this page, drag images here, or click <b>+ Add image</b>.</p>
         <div id="att-drop" class="att-drop"><div id="att-list" class="att-list"></div></div>
-        <div class="qnav-bottom">
-          <a class="btn ${prev ? '' : 'disabled'}" ${prev ? `href="#/test/${id}/q/${prev.n}"` : 'aria-disabled="true"'}>← Prev</a>
-          <span class="muted small grow">Q${q.n} · ${idx + 1} of ${list.length}</span>
-          <a class="btn ${next ? '' : 'disabled'}" ${next ? `href="#/test/${id}/q/${next.n}"` : 'aria-disabled="true"'}>Next →</a>
-        </div>
       </div>
       </div>
 
       <aside class="card side">
         <div class="row" style="margin-bottom:14px"><h2 class="grow">My analysis</h2><span class="saved" id="saved"></span>
           <button class="flag ${a.revisit ? 'on' : ''}" id="flag" title="Revisit this question later" aria-pressed="${!!a.revisit}">★</button></div>
+        <div class="an-grid">
+        <div class="an-col">
 
         <label class="field"><span>Status</span>
           <select id="status">${STATUS_ORDER.map((s) => `<option value="${s}" ${st === s ? 'selected' : ''}>${STATUS[s].label}${s === q.status ? ' (from site)' : ''}</option>`).join('')}</select>
@@ -573,6 +570,8 @@ async function viewQuestion(id, nStr) {
         <datalist id="dl-subj">${S.subjects.map((s) => `<option value="${esc(s)}">`).join('')}</datalist>
         <datalist id="dl-chap">${[...allChapters].map((s) => `<option value="${esc(s)}">`).join('')}</datalist>
         <datalist id="dl-topic">${[...allTopics].map((s) => `<option value="${esc(s)}">`).join('')}</datalist>
+        </div>
+        <div class="an-col">
 
         <div class="field"><span class="field-label">What went wrong?</span>
           <div class="chips" id="mistakes">${S.mistakeTypes.map((m) => `<button class="chip ${(a.mistakes || []).includes(m) ? 'on' : ''}" data-m="${esc(m)}">${esc(m)}</button>`).join('')}</div>
@@ -583,6 +582,11 @@ async function viewQuestion(id, nStr) {
         <div class="field" style="margin-top:14px"><span class="field-label">Difficulty (for you)</span>
           <div class="seg" data-key="difficulty">${DIFFICULTY.map((x) => `<button class="${a.difficulty === x ? 'on' : ''}">${esc(x)}</button>`).join('')}</div>
         </div>
+        <div class="field" style="margin-top:14px"><span class="field-label">Re-attempted on my own?</span>
+          <div class="seg" data-key="reattempt">${REATTEMPT.map((x) => `<button class="${a.reattempt === x ? 'on' : ''}">${esc(x)}</button>`).join('')}</div>
+        </div>
+        </div>
+        <div class="an-col">
 
         <div class="field" style="margin-top:14px"><span class="field-label">Tags</span>
           <div class="chips" id="tags"></div>
@@ -594,12 +598,14 @@ async function viewQuestion(id, nStr) {
           <textarea id="notes" rows="4" placeholder="e.g. Took g = 10 but question said 9.8; forgot to consider friction on the incline…">${esc(a.notes || '')}</textarea></label>
         <label class="field"><span>Correct approach / key takeaway</span>
           <textarea id="takeaway" rows="3" placeholder="The idea or formula to remember next time">${esc(a.takeaway || '')}</textarea></label>
-        <div class="field"><span class="field-label">Re-attempted on my own?</span>
-          <div class="seg" data-key="reattempt">${REATTEMPT.map((x) => `<button class="${a.reattempt === x ? 'on' : ''}">${esc(x)}</button>`).join('')}</div>
+        </div>
         </div>
 
-        <div class="row" style="margin-top:18px">
+        <div class="an-foot">
+          <a class="btn foot-nav ${prev ? '' : 'disabled'}" ${prev ? `href="#/test/${id}/q/${prev.n}"` : 'aria-disabled="true"'}>← Prev <span class="kbd">←</span></a>
+          <span class="foot-nav muted small">Q${q.n} · ${idx + 1} of ${list.length}</span>
           <button class="btn ${a.done ? '' : 'primary'} grow" id="done">${a.done ? '✓ Analysed' : 'Mark analysed'}${next ? ' & next →' : ''}</button>
+          <a class="btn foot-nav ${next ? '' : 'disabled'}" ${next ? `href="#/test/${id}/q/${next.n}"` : 'aria-disabled="true"'}>Next → <span class="kbd">→</span></a>
         </div>
       </aside>
     </div>`;

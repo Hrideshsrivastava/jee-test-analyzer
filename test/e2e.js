@@ -152,9 +152,15 @@ module.exports = async function e2e({ importer, store, getWin }) {
       const cols = await win.webContents.executeJavaScript(`getComputedStyle(document.querySelector('.qcols')).gridTemplateColumns.split(' ').length`);
       const top = await win.webContents.executeJavaScript(`Math.abs(document.getElementById('attach-card').getBoundingClientRect().top - document.querySelector('.qcols > .card').getBoundingClientRect().top) < 2`);
       assert.strictEqual(side && cols === 2 && top || !side && !top, true, `layout at ${w}px is ${side ? 'side by side' : 'stacked'}`);
-      const navBtns = await win.webContents.executeJavaScript(`[...document.querySelectorAll('.qnav-bottom a')].filter((a) => a.offsetParent).map((a) => a.getAttribute('href'))`);
-      assert.deepStrictEqual(navBtns, side ? [`#/test/${t.id}/q/4`, `#/test/${t.id}/q/6`] : [], `Prev/Next under my images only when side by side (${w}px)`);
+      const navBtns = await win.webContents.executeJavaScript(`[...document.querySelectorAll('.an-foot a.foot-nav, .qnav a.top-nav')].filter((a) => a.offsetParent).map((a) => a.closest('.an-foot') ? 'foot' : 'top')`);
+      assert.deepStrictEqual(navBtns, side ? ['foot', 'foot'] : ['top', 'top'], `Prev/Next sit with the analysis when wide, at the top when narrow (${w}px)`);
+      const below = await win.webContents.executeJavaScript(`document.querySelector('.side').getBoundingClientRect().top >= document.getElementById('attach-card').getBoundingClientRect().bottom - 1`);
+      assert.strictEqual(below, side, `analysis panel below the question at ${w}px`);
       fs.writeFileSync(path.join(out, `question-${w}.png`), (await win.webContents.capturePage()).toPNG());
+      if (side) {
+        await win.webContents.executeJavaScript(`document.querySelector('.side').scrollIntoView({ block: 'end' })`); await sleep(300);
+        fs.writeFileSync(path.join(out, `question-${w}-analysis.png`), (await win.webContents.capturePage()).toPNG());
+      }
     }
     win.setContentSize(1360, 880); await sleep(400);
     console.log('✓ side-by-side layout checks passed (1920, 1440 split; 1280 stacked)');
