@@ -548,17 +548,16 @@ async function viewQuestion(id, nStr) {
           <button class="btn sm" id="att-pick">+ Add image</button>
           <input type="file" id="att-file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
         </div>
-        <p class="muted small" style="margin:0 0 12px">Rough work, a better solution from YouTube or a book, your own diagram… <b>Paste with Ctrl+V</b> anywhere on this page, drag images here, or click <b>+ Add image</b>.</p>
+        <p class="muted small att-hint" style="margin:0 0 12px">Rough work, a better solution from YouTube or a book, your own diagram… <b>Paste with Ctrl+V</b> anywhere on this page, drag images here, or click <b>+ Add image</b>.</p>
         <div id="att-drop" class="att-drop"><div id="att-list" class="att-list"></div></div>
       </div>
       </div>
 
       <aside class="card side">
-        <div class="row" style="margin-bottom:14px"><h2 class="grow">My analysis</h2><span class="saved" id="saved"></span>
+        <div class="row an-head" style="margin-bottom:14px"><h2 class="grow">My analysis</h2><span class="saved" id="saved"></span>
           <button class="flag ${a.revisit ? 'on' : ''}" id="flag" title="Revisit this question later" aria-pressed="${!!a.revisit}">★</button></div>
         <div class="an-grid">
         <div class="an-col">
-
         <label class="field"><span>Status</span>
           <select id="status">${STATUS_ORDER.map((s) => `<option value="${s}" ${st === s ? 'selected' : ''}>${STATUS[s].label}${s === q.status ? ' (from site)' : ''}</option>`).join('')}</select>
         </label>
@@ -572,29 +571,28 @@ async function viewQuestion(id, nStr) {
         <datalist id="dl-topic">${[...allTopics].map((s) => `<option value="${esc(s)}">`).join('')}</datalist>
         </div>
         <div class="an-col">
-
         <div class="field"><span class="field-label">What went wrong?</span>
           <div class="chips" id="mistakes">${S.mistakeTypes.map((m) => `<button class="chip ${(a.mistakes || []).includes(m) ? 'on' : ''}" data-m="${esc(m)}">${esc(m)}</button>`).join('')}</div>
         </div>
-        <div class="field" style="margin-top:14px"><span class="field-label">How sure were you?</span>
-          <div class="seg" data-key="confidence">${CONFIDENCE.map((x) => `<button class="${a.confidence === x ? 'on' : ''}">${esc(x)}</button>`).join('')}</div>
-        </div>
-        <div class="field" style="margin-top:14px"><span class="field-label">Difficulty (for you)</span>
-          <div class="seg" data-key="difficulty">${DIFFICULTY.map((x) => `<button class="${a.difficulty === x ? 'on' : ''}">${esc(x)}</button>`).join('')}</div>
-        </div>
-        <div class="field" style="margin-top:14px"><span class="field-label">Re-attempted on my own?</span>
-          <div class="seg" data-key="reattempt">${REATTEMPT.map((x) => `<button class="${a.reattempt === x ? 'on' : ''}">${esc(x)}</button>`).join('')}</div>
-        </div>
-        </div>
-        <div class="an-col">
-
-        <div class="field" style="margin-top:14px"><span class="field-label">Tags</span>
+        <div class="field an-gap"><span class="field-label">Tags</span>
           <div class="chips" id="tags"></div>
           <input id="tagin" type="text" list="dl-tags" placeholder="Add a tag and press Enter" style="margin-top:8px">
           <datalist id="dl-tags">${[...allTags].map((s) => `<option value="${esc(s)}">`).join('')}</datalist>
         </div>
-
-        <label class="field" style="margin-top:14px"><span>What exactly went wrong</span>
+        </div>
+        <div class="an-col">
+        <div class="field an-gap"><span class="field-label">How sure were you?</span>
+          <div class="seg" data-key="confidence">${CONFIDENCE.map((x) => `<button class="${a.confidence === x ? 'on' : ''}">${esc(x)}</button>`).join('')}</div>
+        </div>
+        <div class="field an-gap"><span class="field-label">Difficulty (for you)</span>
+          <div class="seg" data-key="difficulty">${DIFFICULTY.map((x) => `<button class="${a.difficulty === x ? 'on' : ''}">${esc(x)}</button>`).join('')}</div>
+        </div>
+        <div class="field an-gap"><span class="field-label">Re-attempted on my own?</span>
+          <div class="seg" data-key="reattempt">${REATTEMPT.map((x) => `<button class="${a.reattempt === x ? 'on' : ''}">${esc(x)}</button>`).join('')}</div>
+        </div>
+        </div>
+        <div class="an-col">
+        <label class="field an-gap"><span>What exactly went wrong</span>
           <textarea id="notes" rows="4" placeholder="e.g. Took g = 10 but question said 9.8; forgot to consider friction on the incline…">${esc(a.notes || '')}</textarea></label>
         <label class="field"><span>Correct approach / key takeaway</span>
           <textarea id="takeaway" rows="3" placeholder="The idea or formula to remember next time">${esc(a.takeaway || '')}</textarea></label>
@@ -728,6 +726,13 @@ async function viewQuestion(id, nStr) {
     const v = e.target.closest('[data-view]')?.dataset.view;
     const x = v && atts.find((z) => z.id === v);
     if (x) modal(`<img src="${imgUrl(id, x.file)}" alt="" style="max-width:100%;display:block;margin:0 auto;background:#fff;border-radius:8px">${x.caption ? `<p style="white-space:pre-wrap">${esc(x.caption)}</p>` : ''}<div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" data-close>Close</button></div>`,
+      (m, close) => { m.classList.add('wide'); m.querySelector('[data-close]').addEventListener('click', close); });
+  });
+
+  // Click the question to see it full size (it may be scaled down to fit the screen).
+  document.querySelector('.qimgs').addEventListener('click', (e) => {
+    const img = e.target.closest('img'); if (!img) return;
+    modal(`<img src="${img.getAttribute('src')}" alt="" style="max-width:100%;display:block;margin:0 auto;background:#fff;border-radius:8px"><div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" data-close>Close</button></div>`,
       (m, close) => { m.classList.add('wide'); m.querySelector('[data-close]').addEventListener('click', close); });
   });
 

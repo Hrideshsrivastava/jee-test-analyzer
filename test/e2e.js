@@ -145,25 +145,31 @@ module.exports = async function e2e({ importer, store, getWin }) {
     await win.webContents.executeJavaScript(`document.getElementById('attach-card').scrollIntoView()`);
     await sleep(300);
     fs.writeFileSync(path.join(out, 'question-attachments.png'), (await win.webContents.capturePage()).toPNG());
-    // Wide windows show the question and the student's own images side by side; narrower ones stack them.
-    for (const [w, h, side] of [[1920, 1080, true], [1440, 900, true], [1280, 800, false]]) {
+    // Wide windows show the question and the student's own images side by side, with the analysis panel
+    // below, all on one screen without scrolling; narrower windows keep the stacked layout with a sidebar.
+    for (const [w, h, side] of [[1920, 1080, true], [1440, 900, true], [1366, 680, true], [1100, 800, false]]) {
       win.setContentSize(w, h); await sleep(600);
       await win.webContents.executeJavaScript(`window.scrollTo(0, 0)`); await sleep(200);
-      const cols = await win.webContents.executeJavaScript(`getComputedStyle(document.querySelector('.qcols')).gridTemplateColumns.split(' ').length`);
-      const top = await win.webContents.executeJavaScript(`Math.abs(document.getElementById('attach-card').getBoundingClientRect().top - document.querySelector('.qcols > .card').getBoundingClientRect().top) < 2`);
-      assert.strictEqual(side && cols === 2 && top || !side && !top, true, `layout at ${w}px is ${side ? 'side by side' : 'stacked'}`);
-      const navBtns = await win.webContents.executeJavaScript(`[...document.querySelectorAll('.an-foot a.foot-nav, .qnav a.top-nav')].filter((a) => a.offsetParent).map((a) => a.closest('.an-foot') ? 'foot' : 'top')`);
-      assert.deepStrictEqual(navBtns, side ? ['foot', 'foot'] : ['top', 'top'], `Prev/Next sit with the analysis when wide, at the top when narrow (${w}px)`);
-      const below = await win.webContents.executeJavaScript(`document.querySelector('.side').getBoundingClientRect().top >= document.getElementById('attach-card').getBoundingClientRect().bottom - 1`);
-      assert.strictEqual(below, side, `analysis panel below the question at ${w}px`);
-      fs.writeFileSync(path.join(out, `question-${w}.png`), (await win.webContents.capturePage()).toPNG());
+      const L = await win.webContents.executeJavaScript(`(() => {
+        const r = (s) => document.querySelector(s).getBoundingClientRect();
+        return { cols: getComputedStyle(document.querySelector('.qcols')).gridTemplateColumns.split(' ').length,
+          sameRow: Math.abs(r('#attach-card').top - r('.qcols > .card').top) < 2,
+          below: r('.side').top >= r('#attach-card').bottom - 1,
+          fits: document.documentElement.scrollHeight <= innerHeight + 1 && r('.side').bottom <= innerHeight + 1,
+          nav: [...document.querySelectorAll('.an-foot a.foot-nav, .qnav a.top-nav')].filter((a) => a.offsetParent).map((a) => a.closest('.an-foot') ? 'foot' : 'top') };
+      })()`);
       if (side) {
-        await win.webContents.executeJavaScript(`document.querySelector('.side').scrollIntoView({ block: 'end' })`); await sleep(300);
-        fs.writeFileSync(path.join(out, `question-${w}-analysis.png`), (await win.webContents.capturePage()).toPNG());
+        assert.ok(L.cols === 2 && L.sameRow && L.below, `side-by-side layout at ${w}x${h}: ${JSON.stringify(L)}`);
+        assert.ok(L.fits, `whole question page fits without scrolling at ${w}x${h}`);
+        assert.deepStrictEqual(L.nav, ['foot', 'foot'], `Prev/Next with the analysis at ${w}px`);
+      } else {
+        assert.ok(!L.sameRow && !L.below, `stacked layout at ${w}px`);
+        assert.deepStrictEqual(L.nav, ['top', 'top'], `Prev/Next at the top at ${w}px`);
       }
+      fs.writeFileSync(path.join(out, `question-${w}.png`), (await win.webContents.capturePage()).toPNG());
     }
     win.setContentSize(1360, 880); await sleep(400);
-    console.log('✓ side-by-side layout checks passed (1920, 1440 split; 1280 stacked)');
+    console.log('✓ one-screen layout checks passed (1920, 1440, 1366 fit without scrolling; 1100 stacked)');
     // Notes written in the sidebar after pasting must not wipe the attachment.
     await win.webContents.executeJavaScript(`document.getElementById('takeaway').value='use f = μN'; document.getElementById('takeaway').dispatchEvent(new Event('input'))`);
     await sleep(900);
