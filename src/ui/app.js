@@ -550,6 +550,11 @@ async function viewQuestion(id, nStr) {
         </div>
         <p class="muted small" style="margin:0 0 12px">Rough work, a better solution from YouTube or a book, your own diagram… <b>Paste with Ctrl+V</b> anywhere on this page, drag images here, or click <b>+ Add image</b>.</p>
         <div id="att-drop" class="att-drop"><div id="att-list" class="att-list"></div></div>
+        <div class="qnav-bottom">
+          <a class="btn ${prev ? '' : 'disabled'}" ${prev ? `href="#/test/${id}/q/${prev.n}"` : 'aria-disabled="true"'}>← Prev</a>
+          <span class="muted small grow">Q${q.n} · ${idx + 1} of ${list.length}</span>
+          <a class="btn ${next ? '' : 'disabled'}" ${next ? `href="#/test/${id}/q/${next.n}"` : 'aria-disabled="true"'}>Next →</a>
+        </div>
       </div>
       </div>
 
