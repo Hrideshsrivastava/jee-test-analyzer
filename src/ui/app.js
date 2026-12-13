@@ -545,10 +545,11 @@ async function viewQuestion(id, nStr) {
       <div class="card" id="attach-card">
         <div class="row" style="margin-bottom:6px">
           <h2 class="grow">My screenshots &amp; images</h2>
+          <button class="btn sm primary" id="att-paste" title="Paste what you copied: a screenshot, a copied or downloaded image, or text">📋 Paste <span class="kbd">Ctrl+V</span></button>
           <button class="btn sm" id="att-pick">+ Add image</button>
           <input type="file" id="att-file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
         </div>
-        <p class="muted small att-hint" style="margin:0 0 12px">Rough work, a better solution from YouTube or a book, your own diagram… <b>Paste with Ctrl+V</b> anywhere on this page, drag images here, or click <b>+ Add image</b>.</p>
+        <p class="muted small att-hint" style="margin:0 0 12px">Rough work, a better solution from YouTube or a book, your own diagram… Click <b>📋 Paste</b> (or press Ctrl+V) after copying a screenshot or image, drag images here, or click <b>+ Add image</b>. Copied text goes into the note box you were last typing in.</p>
         <div id="att-drop" class="att-drop"><div id="att-list" class="att-list"></div></div>
       </div>
       </div>
@@ -690,17 +691,40 @@ async function viewQuestion(id, nStr) {
   };
   drawAtts();
   const readFile = (file) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(file); });
-  const addFiles = async (files) => {
-    const imgs = [...files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type));
-    if (!imgs.length) return toast('Only PNG, JPG, GIF or WebP images can be added');
-    for (const f of imgs) {
-      try { atts = await api.attachments.add(id, n, { data: await readFile(f), mime: f.type }); }
+  const addImages = async (imgs) => { // [{ data: base64, mime }]
+    for (const x of imgs) {
+      try { atts = await api.attachments.add(id, n, x); }
       catch (e) { toast(String(e.message).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); }
     }
     a.attachments = atts; drawAtts();
     toast(imgs.length === 1 ? 'Image added' : `${imgs.length} images added`);
     attList.querySelector('.att:last-child textarea')?.focus();
   };
+  const addFiles = async (files) => {
+    const imgs = [...files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type));
+    if (!imgs.length) return toast('Only PNG, JPG, GIF or WebP images can be added');
+    addImages(await Promise.all(imgs.map(async (f) => ({ data: await readFile(f), mime: f.type }))));
+  };
+  // The Paste button: same as Ctrl+V. Images become attachments; text goes into the note box
+  // the student was last typing in (or "Correct approach / key takeaway").
+  let lastField = null;
+  const onFocusIn = (e) => { if (e.target.matches('textarea, input[type=text]')) lastField = e.target; };
+  document.addEventListener('focusin', onFocusIn);
+  const pasteBtn = document.getElementById('att-paste');
+  pasteBtn.addEventListener('mousedown', (e) => e.preventDefault()); // keep the caret where it was
+  pasteBtn.addEventListener('click', async () => {
+    let clip;
+    try { clip = await api.readClipboard(); } catch { return toast('Could not read the clipboard'); }
+    if (clip.images.length) return addImages(clip.images);
+    const text = clip.text || '';
+    if (!text.trim()) return toast('Nothing to paste. Copy a screenshot, image or text first.');
+    const f = lastField && document.contains(lastField) ? lastField : document.getElementById('takeaway');
+    f.focus();
+    const st = f.selectionStart ?? f.value.length, en = f.selectionEnd ?? f.value.length;
+    f.setRangeText(text, st, en, 'end');
+    f.dispatchEvent(new Event('input', { bubbles: true }));
+    toast('Text pasted');
+  });
   const onPaste = (e) => {
     const files = [...(e.clipboardData?.items || [])].filter((i) => i.kind === 'file' && i.type.startsWith('image/')).map((i) => i.getAsFile()).filter(Boolean);
     if (files.length) { e.preventDefault(); addFiles(files); }
@@ -744,7 +768,7 @@ async function viewQuestion(id, nStr) {
   };
   document.addEventListener('keydown', onKey);
   window.scrollTo(0, 0);
-  return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('paste', onPaste); flush(); };
+  return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('paste', onPaste); document.removeEventListener('focusin', onFocusIn); flush(); };
 }
 
 // ---------------------------------------------------------------- revision bank

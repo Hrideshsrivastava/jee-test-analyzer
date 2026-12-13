@@ -134,6 +134,7 @@ app.whenReady().then(() => {
   h('update:get', () => updater.getState());
   h('update:check', () => updater.checkNow());
   h('update:install', () => updater.installNow());
+  h('clipboard:read', () => readClipboard());
   h('image:copy', (url) => { const f = imageFileFor(url); if (!f) return false; clipboard.writeImage(nativeImage.createFromPath(f)); return true; });
 
   createWindow();
@@ -141,5 +142,37 @@ app.whenReady().then(() => {
   if (process.env.JTA_E2E) mainWin.webContents.once('did-finish-load', () => require('../../test/e2e')({ importer, store, getWin: () => mainWin }));
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
+
+// What the Paste button can use: an image (screenshot / "Copy image"), image files copied in
+// the file manager (e.g. a downloaded picture), or plain text.
+const IMG_MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
+function copiedFilePaths() {
+  const out = [];
+  try {
+    if (process.platform === 'win32') {
+      const raw = clipboard.readBuffer('FileNameW');
+      if (raw.length) out.push(...raw.toString('ucs2').split('\0').filter(Boolean));
+    } else if (process.platform === 'darwin') {
+      const u = clipboard.read('public.file-url');
+      if (u) out.push(decodeURIComponent(u.replace(/^file:\/\//, '')));
+    } else {
+      const list = clipboard.read('text/uri-list') || clipboard.readBuffer('x-special/gnome-copied-files').toString();
+      out.push(...list.split(/\r?\n/).filter((l) => l.startsWith('file://')).map((l) => decodeURIComponent(l.replace(/^file:\/\//, ''))));
+    }
+  } catch { /* format not on the clipboard */ }
+  return out;
+}
+function readClipboard() {
+  const images = [];
+  for (const f of copiedFilePaths()) {
+    const mime = IMG_MIME[path.extname(f).toLowerCase()];
+    try { if (mime && fs.statSync(f).isFile()) images.push({ data: fs.readFileSync(f).toString('base64'), mime }); } catch { /* unreadable */ }
+  }
+  if (!images.length) {
+    const img = clipboard.readImage();
+    if (!img.isEmpty()) images.push({ data: img.toPNG().toString('base64'), mime: 'image/png' });
+  }
+  return { images, text: images.length ? '' : clipboard.readText() };
+}
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

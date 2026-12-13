@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('api', {
   platformLogout: call('platform:logout'),
   appVersion: call('app:version'),
   copyImage: call('image:copy'),
+  readClipboard: call('clipboard:read'),
   updates: {
     get: call('update:get'), check: call('update:check'), install: call('update:install'),
     onState: (fn) => { const l = (_e, p) => fn(p); ipcRenderer.on('update:state', l); return () => ipcRenderer.removeListener('update:state', l); },

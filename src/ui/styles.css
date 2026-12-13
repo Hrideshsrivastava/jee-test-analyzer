@@ -347,3 +347,4 @@ table.data tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); font
   .side .seg button { padding: 4px 10px; font-size: 12px; white-space: nowrap; }
   .side #tagin { margin-top: 5px !important; }
 }
+.btn.primary .kbd { color: inherit; border-color: currentColor; opacity: .75; }
