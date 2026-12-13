@@ -545,7 +545,6 @@ async function viewQuestion(id, nStr) {
       <div class="card" id="attach-card">
         <div class="row" style="margin-bottom:6px">
           <h2 class="grow">My screenshots &amp; images</h2>
-          <button class="btn sm primary" id="att-paste" title="Paste what you copied: a screenshot, a copied or downloaded image, or text">📋 Paste <span class="kbd">Ctrl+V</span></button>
           <button class="btn sm" id="att-pick">+ Add image</button>
           <input type="file" id="att-file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
         </div>
@@ -685,9 +684,9 @@ async function viewQuestion(id, nStr) {
         <button class="att-img" data-view="${esc(x.id)}" title="Click to view full size"><img src="${imgUrl(id, x.file)}" alt="${esc(x.caption || 'Attached image')}"></button>
         <figcaption>
           <textarea rows="2" data-cap="${esc(x.id)}" placeholder="Note about this image…">${esc(x.caption || '')}</textarea>
-          <div class="row"><span class="muted small grow">${esc(fmtDate(x.addedAt))}</span><button class="btn sm ghost danger" data-rm="${esc(x.id)}">Delete</button></div>
+          <div class="row"><span class="muted small grow">${esc(fmtDate(x.addedAt))}</span><button class="btn sm primary" data-paste title="Paste what you copied: a screenshot, a copied or downloaded image, or text">📋 Paste <span class="kbd">Ctrl+V</span></button> <button class="btn sm ghost danger" data-rm="${esc(x.id)}">Delete</button></div>
         </figcaption>
-      </figure>`).join('') : '<div class="att-empty">No images yet. Press <span class="kbd">Ctrl</span>+<span class="kbd">V</span> to paste a screenshot.</div>';
+      </figure>`).join('') : `<div class="att-empty">No images yet. Copy a screenshot or image, then<div style="margin-top:10px"><button class="btn sm primary" data-paste title="Paste what you copied: a screenshot, a copied or downloaded image, or text">📋 Paste <span class="kbd">Ctrl+V</span></button></div></div>`;
   };
   drawAtts();
   const readFile = (file) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(file); });
@@ -710,9 +709,10 @@ async function viewQuestion(id, nStr) {
   let lastField = null;
   const onFocusIn = (e) => { if (e.target.matches('textarea, input[type=text]')) lastField = e.target; };
   document.addEventListener('focusin', onFocusIn);
-  const pasteBtn = document.getElementById('att-paste');
-  pasteBtn.addEventListener('mousedown', (e) => e.preventDefault()); // keep the caret where it was
-  pasteBtn.addEventListener('click', async () => {
+  // Paste buttons sit beside each image's Delete button (and in the empty box).
+  attList.addEventListener('mousedown', (e) => { if (e.target.closest('[data-paste]')) e.preventDefault(); }); // keep the caret where it was
+  attList.addEventListener('click', async (e) => {
+    if (!e.target.closest('[data-paste]')) return;
     let clip;
     try { clip = await api.readClipboard(); } catch { return toast('Could not read the clipboard'); }
     if (clip.images.length) return addImages(clip.images);

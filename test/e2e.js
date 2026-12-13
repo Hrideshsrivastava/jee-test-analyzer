@@ -201,14 +201,14 @@ module.exports = async function e2e({ importer, store, getWin }) {
         const g = c.getContext('2d'); g.fillStyle = '#e6f4ff'; g.fillRect(0, 0, 360, 200); g.fillStyle = '#123'; g.font = '20px sans-serif';
         g.fillText('Solution from a book:', 20, 60); g.fillText('N = mg cos θ, f = μN', 20, 110); return c.toDataURL('image/png'); })()`);
       clipboard.writeImage(nativeImage.createFromDataURL(shot));
-      await win.webContents.executeJavaScript(`document.getElementById('att-paste').click()`); await sleep(1200);
+      await win.webContents.executeJavaScript(`document.querySelector('[data-paste]').click()`); await sleep(1200);
       const pa = store.getTest(t.id).questions[4].analysis.attachments || [];
       assert.strictEqual(pa.length, 1, 'Paste button added the copied image');
       assert.ok(fs.statSync(store.resolveImage(t.id, pa[0].file)).size > 500, 'pasted-by-button image on disk');
       await win.webContents.executeJavaScript(`document.getElementById('attach-card').scrollIntoView()`); await sleep(300);
       fs.writeFileSync(path.join(out, 'question-paste-button.png'), (await win.webContents.capturePage()).toPNG());
       clipboard.writeText(' + friction acts up the slope');
-      await win.webContents.executeJavaScript(`(() => { const n = document.getElementById('notes'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); document.getElementById('att-paste').click(); })()`);
+      await win.webContents.executeJavaScript(`(() => { const n = document.getElementById('notes'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); document.querySelector('[data-paste]').click(); })()`);
       await sleep(1200);
       assert.strictEqual(store.getTest(t.id).questions[4].analysis.notes, 'typed note + friction acts up the slope', 'Paste button put text in the focused note');
       assert.strictEqual(store.getTest(t.id).questions[4].analysis.attachments.length, 1, 'text paste added no image');
