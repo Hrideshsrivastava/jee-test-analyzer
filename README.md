@@ -11,6 +11,7 @@ Solution images are not imported, because waiting for them made imports much slo
 correct answer from the page is always saved.
 
 - **One question at a time.** Each question is shown on its own, with your answer next to the correct one.
+- **Question drawer:** on a question page, move the mouse to the right edge (or press Q) and a panel slides in with every question number coloured by status. Filter by subject, chapter, topic, difficulty and status (All / Correct / Incorrect / Skipped / Review, with counts); Prev/Next then walk only through those questions.
 - **Your own images per question:** paste screenshots with Ctrl+V, drag in photos of your rough work, or pick image files. Each image gets its own note, and you can click it to view full size.
 - **Copy any image:** right-click a question image or one of your own images and choose **Copy image** to paste it into notes, WhatsApp or a doc, or **Save image as…** to save it.
 - **What went wrong:** mistake types (concept gap, silly mistake, calculation error, time pressure, …), how sure you were, difficulty, tags, free-text notes, a key takeaway, a "revisit" star, and whether you re-solved it on your own.
@@ -78,7 +79,9 @@ custom number ranges.
 
 | Key | Action |
 |---|---|
-| ← / → | Previous / next question (follows the filter chosen on the overview) |
+| ← / → | Previous / next question (follows the filter chosen on the overview or in the question drawer) |
+| Q | Open / close the question drawer |
+| Esc | Close the question drawer |
 
 ## Where is my data?
 

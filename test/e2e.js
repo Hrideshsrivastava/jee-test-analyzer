@@ -218,6 +218,41 @@ module.exports = async function e2e({ importer, store, getWin }) {
       console.log('✓ Paste button checks passed');
     }
 
+    // Question drawer: hidden until you hover the right edge; holds the question grid and filters.
+    {
+      const js = (c) => win.webContents.executeJavaScript(c);
+      await js(`location.hash = '#/test/${t.id}/q/5'`); await sleep(700);
+      assert.strictEqual(await js(`document.getElementById('qdrawer').classList.contains('open')`), false, 'drawer hidden by default');
+      fs.writeFileSync(path.join(out, 'question-drawer-closed.png'), (await win.webContents.capturePage()).toPNG());
+      await js(`document.getElementById('qd-edge').dispatchEvent(new MouseEvent('mouseenter'))`); await sleep(500);
+      assert.strictEqual(await js(`document.getElementById('qdrawer').classList.contains('open')`), true, 'hovering the edge opens the drawer');
+      const total = store.getTest(t.id).questions.length;
+      const chipNs = () => js(`[...document.querySelectorAll('#qd-grid .qchip')].map(a => +a.getAttribute('href').split('/q/')[1])`);
+      assert.strictEqual((await chipNs()).length, total, 'drawer lists every question');
+      assert.strictEqual(await js(`document.querySelector('#qd-grid .qchip.cur').getAttribute('href').split('/q/')[1]`), '5', 'current question marked');
+      fs.writeFileSync(path.join(out, 'question-drawer.png'), (await win.webContents.capturePage()).toPNG());
+      // Status tab
+      await js(`document.querySelector('#qdrawer [data-st="incorrect"]').click()`); await sleep(700);
+      assert.strictEqual(await js(`document.getElementById('qdrawer').classList.contains('open')`), true, 'drawer stays open after filtering');
+      const wrong = store.getTest(t.id).questions.filter((q) => (q.analysis?.statusOverride || q.status) === 'incorrect').map((q) => q.n);
+      assert.deepStrictEqual(await chipNs(), wrong, 'Incorrect tab shows only wrong questions');
+      // Jump to one: drawer stays open, Prev/Next follow the filter.
+      await js(`document.querySelectorAll('#qd-grid .qchip')[0].click()`); await sleep(800);
+      assert.ok(/\/q\/\d+$/.test(await js('location.hash')) && (await js('location.hash')).endsWith('/q/' + wrong[0]), 'chip opens that question');
+      assert.strictEqual(await js(`document.querySelector('.qnav .title').nextElementSibling.textContent`), `1 of ${wrong.length}`, 'Prev/Next limited to drawer filter');
+      assert.strictEqual(await js(`document.getElementById('qdrawer').classList.contains('open')`), true, 'drawer stays open while clicking through');
+      // Difficulty filter (Q2 is rated Hard above)
+      await js(`document.querySelector('#qdrawer [data-st=""]').click()`); await sleep(700);
+      await js(`(() => { const s = document.querySelector('#qdrawer select[data-k="difficulty"]'); s.value = 'Hard'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`); await sleep(700);
+      assert.deepStrictEqual(await chipNs(), [2], 'difficulty filter in drawer');
+      fs.writeFileSync(path.join(out, 'question-drawer-filtered.png'), (await win.webContents.capturePage()).toPNG());
+      await js(`document.getElementById('qd-reset').click()`); await sleep(700);
+      assert.strictEqual((await chipNs()).length, total, 'clear filters');
+      await js(`document.getElementById('qd-close').click()`); await sleep(400);
+      assert.strictEqual(await js(`document.getElementById('qdrawer').classList.contains('open')`), false, 'close button hides drawer');
+      console.log('✓ question drawer checks passed');
+    }
+
     // Backup round trip
     const dump = store.exportAll();
     assert.strictEqual(dump.tests.length, 1);

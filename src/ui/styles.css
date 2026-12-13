@@ -348,3 +348,43 @@ table.data tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); font
   .side #tagin { margin-top: 5px !important; }
 }
 .btn.primary .kbd { color: inherit; border-color: currentColor; opacity: .75; }
+
+/* ---------- question drawer (hover the right edge of a question page) ---------- */
+.qd-edge { position: fixed; top: 0; right: 0; bottom: 0; width: 14px; z-index: 30; cursor: pointer; }
+.qd-tab {
+  position: absolute; right: 0; top: 50%; transform: translateY(-50%);
+  width: 16px; height: 56px; display: grid; place-items: center;
+  background: var(--surface); border: 1px solid var(--border); border-right: 0; border-radius: 8px 0 0 8px;
+  color: var(--text-2); font-size: 14px; box-shadow: var(--shadow);
+}
+.qd-edge:hover .qd-tab { color: var(--accent); border-color: var(--accent); }
+.qdrawer {
+  position: fixed; top: 0; right: 0; bottom: 0; width: 360px; max-width: 92vw; z-index: 40;
+  background: var(--surface); border-left: 1px solid var(--border); box-shadow: -12px 0 40px rgba(0,0,0,.18);
+  display: flex; flex-direction: column; transform: translateX(105%); transition: transform .22s ease; visibility: hidden;
+}
+.qdrawer.open { transform: none; visibility: visible; }
+.qdrawer.no-anim { transition: none; }
+.qd-head { display: flex; align-items: center; gap: 6px; padding: 14px 14px 10px 18px; }
+.qd-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 0 18px 12px; }
+.qd-filters label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; font-weight: 600; color: var(--text-2); text-transform: uppercase; letter-spacing: .03em; min-width: 0; }
+.qd-filters select { padding: 5px 8px; font-size: 13px; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.qd-tabs { display: flex; border-bottom: 1px solid var(--border); padding: 0 10px; }
+.qd-tabs button {
+  flex: 1; background: none; border: 0; border-bottom: 2px solid transparent; padding: 8px 2px; cursor: pointer;
+  font: inherit; font-size: 12px; color: var(--text-2); display: flex; flex-direction: column; align-items: center; gap: 4px;
+}
+.qd-tabs button.on { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+.qd-tabs b { font-size: 11px; min-width: 22px; padding: 1px 6px; border-radius: 999px; background: var(--surface-2); color: var(--text); }
+.qd-tabs b.correct { background: var(--correct); color: #fff; }
+.qd-tabs b.incorrect { background: var(--incorrect); color: #fff; }
+.qd-tabs b.partial { background: var(--partial); color: #0b0b0b; }
+.qd-tabs b.review { background: var(--review); color: #fff; }
+.qd-grid { flex: 1; overflow-y: auto; padding: 14px 18px; }
+.qd-grid h3 { margin: 0 0 8px; color: var(--text-2); font-weight: 600; font-size: 13px; }
+.qd-chips { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+.qd-chips + h3 { margin-top: 16px; }
+.qd-chips .qchip { width: auto; }
+.qd-chips .qchip.cur { outline: 2px solid var(--text); outline-offset: 2px; }
+.qd-foot { padding: 10px 18px; border-top: 1px solid var(--border); }
+@media (prefers-reduced-motion: reduce) { .qdrawer { transition: none; } }

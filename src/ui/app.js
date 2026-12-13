@@ -485,13 +485,20 @@ async function viewQuestion(id, nStr) {
   // Navigation honours the filter chosen on the overview page.
   let navF = {}; try { navF = JSON.parse(sessionStorage.getItem('jta-nav-filter') || '{}'); } catch {}
   if (navF.testId && navF.testId !== id) navF = {};
-  const pass = (x) => (!navF.status || statusOf(x) === navF.status) && (!navF.subject || subjectOf(x) === navF.subject)
-    && (!navF.topic || topicOf(x, navF.topicBy) === navF.topic);
+  // The overview can filter by chapter through topic + topicBy; the drawer keeps chapter and topic apart.
+  if (navF.topicBy === 'chapter' && navF.topic) { navF.chapter = navF.topic; navF.topic = ''; navF.topicBy = 'topic'; }
+  const passExcept = (x, skip) => (skip === 'status' || !navF.status || statusOf(x) === navF.status)
+    && (skip === 'subject' || !navF.subject || subjectOf(x) === navF.subject)
+    && (skip === 'chapter' || !navF.chapter || topicOf(x, 'chapter') === navF.chapter)
+    && (skip === 'topic' || !navF.topic || topicOf(x, 'topic') === navF.topic)
+    && (skip === 'difficulty' || !navF.difficulty || (navF.difficulty === 'none' ? !x.analysis?.difficulty : x.analysis?.difficulty === navF.difficulty));
+  const pass = (x) => passExcept(x);
   let list = t.questions.filter(pass);
   if (!list.includes(q)) list = t.questions;
   const idx = list.indexOf(q);
   const prev = list[idx - 1], next = list[idx + 1];
-  const filterLabel = [navF.status && STATUS[navF.status]?.label, navF.subject, navF.topic].filter(Boolean).join(' · ');
+  const filterLabel = [navF.status && STATUS[navF.status]?.label, navF.subject, navF.chapter, navF.topic,
+    navF.difficulty && (navF.difficulty === 'none' ? 'Difficulty not rated' : navF.difficulty)].filter(Boolean).join(' · ');
 
   const allChapters = new Set(); const allTopics = new Set(); const allTags = new Set(S.tags);
   t.questions.forEach((x) => { if (x.chapter) allChapters.add(x.chapter); if (x.topic) allTopics.add(x.topic); (x.analysis?.tags || []).forEach((g) => allTags.add(g)); });
@@ -606,7 +613,7 @@ async function viewQuestion(id, nStr) {
           <a class="btn foot-nav ${next ? '' : 'disabled'}" ${next ? `href="#/test/${id}/q/${next.n}"` : 'aria-disabled="true"'}>Next → <span class="kbd">→</span></a>
         </div>
       </aside>
-    </div>`;
+    </div>${questionDrawerHtml(t, q, navF, passExcept)}`;
 
   // --- saving
   const savedEl = document.getElementById('saved');
@@ -765,10 +772,100 @@ async function viewQuestion(id, nStr) {
     if (e.key === 'ArrowLeft' && prev) location.hash = `#/test/${id}/q/${prev.n}`;
     else if (e.key === 'ArrowRight' && next) location.hash = `#/test/${id}/q/${next.n}`;
     else if (e.key.toLowerCase() === 's') toggleSol();
+    else if (e.key.toLowerCase() === 'q') drawer.toggle();
+    else if (e.key === 'Escape') drawer.close(true);
   };
   document.addEventListener('keydown', onKey);
-  window.scrollTo(0, 0);
-  return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('paste', onPaste); document.removeEventListener('focusin', onFocusIn); flush(); };
+  const drawer = mountQuestionDrawer(id, navF);
+  window.scrollTo(0, drawerState.keepScroll ?? 0); drawerState.keepScroll = null;
+  return () => { drawer.cleanup(); document.removeEventListener('keydown', onKey); document.removeEventListener('paste', onPaste); document.removeEventListener('focusin', onFocusIn); flush(); };
+}
+
+// ---------------------------------------------------------------- question drawer
+// Slides in from the right edge of the question page: jump to any question and filter the list
+// that Prev/Next walks through. Stays open while you click through questions.
+const drawerState = { open: false, gridScroll: 0, keepScroll: null };
+function questionDrawerHtml(t, q, navF, passExcept) {
+  const qs = t.questions;
+  const sel = (k, label, all, vals, labels = {}) => {
+    const cur = navF[k] || '';
+    if (cur && !vals.includes(cur)) vals = [cur, ...vals];
+    return `<label>${label}<select data-k="${k}"><option value="">${all}</option>${vals.map((v) => `<option value="${esc(v)}" ${cur === v ? 'selected' : ''}>${esc(labels[v] || v)}</option>`).join('')}</select></label>`;
+  };
+  const subjects = [...new Set(qs.map(subjectOf))];
+  // Chapter and topic lists follow the subject (and chapter) picked, so they stay short.
+  const inSubj = qs.filter((x) => !navF.subject || subjectOf(x) === navF.subject);
+  const chapters = [...new Set(inSubj.map((x) => topicOf(x, 'chapter')))].sort((a, b) => a.localeCompare(b));
+  const topics = [...new Set(inSubj.filter((x) => !navF.chapter || topicOf(x, 'chapter') === navF.chapter).map((x) => topicOf(x, 'topic')))].sort((a, b) => a.localeCompare(b));
+  const base = qs.filter((x) => passExcept(x, 'status'));
+  const c = counts(base);
+  const tabs = [['', 'All', c.total], ...STATUS_ORDER.filter((s) => s !== 'partial' || c.partial).map((s) => [s, s === 'review' ? 'Review' : s === 'partial' ? 'Partial' : STATUS[s].label, c[s]])];
+  const shown = base.filter((x) => !navF.status || statusOf(x) === navF.status);
+  const groups = (navF.subject || subjects.length < 2 ? [{ s: '', list: shown }] : subjects.map((s) => ({ s, list: shown.filter((x) => subjectOf(x) === s) })))
+    .filter((g) => g.list.length);
+  const active = ['status', 'subject', 'chapter', 'topic', 'difficulty'].some((k) => navF[k]);
+  return `
+    <div class="qd-edge" id="qd-edge" title="Questions (Q)"><span class="qd-tab" aria-hidden="true">‹</span></div>
+    <aside class="qdrawer ${drawerState.open ? 'open no-anim' : ''}" id="qdrawer" aria-label="Question navigator" aria-hidden="${!drawerState.open}">
+      <div class="qd-head"><h2 class="grow">Questions</h2>
+        ${active ? '<button class="btn sm ghost" id="qd-reset">Clear filters</button>' : ''}
+        <button class="btn sm ghost" id="qd-close" aria-label="Close question navigator">✕</button></div>
+      <div class="qd-filters">
+        ${sel('subject', 'Subject', 'All', subjects)}
+        ${sel('difficulty', 'Difficulty', 'Any', [...DIFFICULTY, 'none'], { none: 'Not rated' })}
+        ${sel('chapter', 'Chapter', 'All', chapters)}
+        ${sel('topic', 'Topic', 'All', topics)}
+      </div>
+      <div class="qd-tabs" role="tablist">${tabs.map(([s, label, n]) => `<button role="tab" class="${(navF.status || '') === s ? 'on' : ''}" data-st="${s}" aria-selected="${(navF.status || '') === s}">
+        <span>${label}</span><b class="${s}">${n}</b></button>`).join('')}</div>
+      <div class="qd-grid" id="qd-grid">${groups.length ? groups.map((g) => `${g.s ? `<h3>${esc(g.s)}</h3>` : ''}<div class="qd-chips">${g.list.map((x) => `<a class="qchip ${statusOf(x)} ${x === q ? 'cur' : ''}" href="#/test/${t.id}/q/${x.n}" title="Q${x.n} · ${STATUS[statusOf(x)].label}${x.topic ? ' · ' + esc(x.topic) : ''}"${x === q ? ' aria-current="page"' : ''}>${x.n}${isAnalysed(x) ? '<span class="dot"></span>' : ''}${x.analysis?.revisit ? '<span class="star">★</span>' : ''}</a>`).join('')}</div>`).join('')
+        : '<p class="muted small">No questions match these filters.</p>'}</div>
+      <div class="qd-foot muted small">${shown.length} of ${qs.length} questions · Prev/Next follow these filters · <span class="kbd">Q</span> opens/closes</div>
+    </aside>`;
+}
+function mountQuestionDrawer(testId, navF) {
+  const edge = document.getElementById('qd-edge'), d = document.getElementById('qdrawer'), grid = document.getElementById('qd-grid');
+  let openT, closeT, selectBusy = false;
+  const open = () => { clearTimeout(closeT); d.classList.remove('no-anim'); d.classList.add('open'); d.setAttribute('aria-hidden', 'false'); drawerState.open = true; };
+  const close = (force) => {
+    if (selectBusy && !force) return;
+    clearTimeout(openT); d.classList.remove('no-anim'); d.classList.remove('open'); d.setAttribute('aria-hidden', 'true'); drawerState.open = false; selectBusy = false;
+  };
+  grid.scrollTop = drawerState.gridScroll;
+  const cur = grid.querySelector('.cur');
+  if (cur) { const g = grid.getBoundingClientRect(), r = cur.getBoundingClientRect(); if (r.top < g.top || r.bottom > g.bottom) grid.scrollTop += r.top - g.top - g.height / 2; }
+  edge.addEventListener('mouseenter', () => { openT = setTimeout(open, 120); });
+  edge.addEventListener('mouseleave', () => clearTimeout(openT));
+  edge.addEventListener('click', open);
+  d.addEventListener('mouseenter', () => clearTimeout(closeT));
+  d.addEventListener('mouseleave', () => { closeT = setTimeout(() => close(), 350); });
+  grid.addEventListener('scroll', () => { drawerState.gridScroll = grid.scrollTop; });
+  document.getElementById('qd-close').addEventListener('click', () => close(true));
+  // A select's dropdown can sit outside the drawer; don't close while one is open.
+  d.querySelectorAll('select').forEach((s) => {
+    s.addEventListener('mousedown', () => { selectBusy = true; });
+    s.addEventListener('blur', () => { selectBusy = false; });
+  });
+  const apply = (patch) => {
+    Object.assign(navF, patch, { testId, topicBy: 'topic' });
+    sessionStorage.setItem('jta-nav-filter', JSON.stringify(navF));
+    drawerState.gridScroll = 0; drawerState.keepScroll = window.scrollY;
+    route();
+  };
+  d.addEventListener('change', (e) => {
+    const k = e.target.dataset?.k; if (!k) return;
+    const patch = { [k]: e.target.value };
+    if (k === 'subject') Object.assign(patch, { chapter: '', topic: '' });
+    if (k === 'chapter') patch.topic = '';
+    apply(patch);
+  });
+  d.addEventListener('click', (e) => {
+    const tab = e.target.closest('[data-st]'); if (tab) apply({ status: tab.dataset.st });
+    if (e.target.closest('#qd-reset')) apply({ status: '', subject: '', chapter: '', topic: '', difficulty: '' });
+  });
+  const outside = (e) => { if (drawerState.open && !d.contains(e.target) && !edge.contains(e.target)) close(true); };
+  document.addEventListener('mousedown', outside);
+  return { toggle: () => (d.classList.contains('open') ? close(true) : open()), close, cleanup: () => { clearTimeout(openT); clearTimeout(closeT); document.removeEventListener('mousedown', outside); } };
 }
 
 // ---------------------------------------------------------------- revision bank
