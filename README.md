@@ -15,7 +15,7 @@ correct answer from the page is always saved.
 - **Copy any image:** right-click a question image or one of your own images and choose **Copy image** to paste it into notes, WhatsApp or a doc, or **Save image as…** to save it.
 - **What went wrong:** mistake types (concept gap, silly mistake, calculation error, time pressure, …), how sure you were, difficulty, tags, free-text notes, a key takeaway, a "revisit" star, and whether you re-solved it on your own.
 - **Test overview:** score, accuracy, time spent, a subject-wise table, why marks were lost, and your weakest chapters.
-- **Revision bank:** every question from every test, filtered by subject, status, mistake type, tag, or the revisit star, plus a text search.
+- **Revision bank:** every question from every test, filtered by subject, status, difficulty (your own Easy/Medium/Hard rating), mistake type, tag, or the revisit star, plus a text search.
 - **Local and private:** everything stays in a folder on your computer. You can export and import a backup file to move it to another computer.
 
 Built with Electron. The interface is plain HTML, CSS and JavaScript with no framework.

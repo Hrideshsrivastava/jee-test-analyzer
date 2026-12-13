@@ -748,7 +748,7 @@ async function viewQuestion(id, nStr) {
 }
 
 // ---------------------------------------------------------------- revision bank
-const revF = { test: '', subject: '', topic: '', status: 'notcorrect', mistake: '', tag: '', revisit: false, q: '' };
+const revF = { test: '', subject: '', topic: '', status: 'notcorrect', difficulty: '', mistake: '', tag: '', revisit: false, q: '' };
 async function viewRevision() {
   const tests = await api.tests.all();
   const items = tests.flatMap((t) => t.questions.map((q) => ({ t, q })));
@@ -769,6 +769,7 @@ async function viewRevision() {
       <label>Subject<select id="r-subject"><option value="">All</option>${subjects.map((s) => opt(s, revF.subject)).join('')}</select></label>
       <label>Topic<select id="r-topic"><option value="">All</option>${topics.map((x) => opt(x, revF.topic)).join('')}</select></label>
       <label>Status<select id="r-status">${opt('', revF.status, 'All')}${opt('notcorrect', revF.status, 'Wrong + skipped')}${STATUS_ORDER.map((s) => opt(s, revF.status, STATUS[s].label)).join('')}</select></label>
+      <label>Difficulty<select id="r-difficulty"><option value="">Any</option>${DIFFICULTY.map((d) => opt(d, revF.difficulty)).join('')}${opt('none', revF.difficulty, 'Not rated')}</select></label>
       <label>Mistake<select id="r-mistake"><option value="">Any</option>${mistakes.map((s) => opt(s, revF.mistake)).join('')}</select></label>
       <label>Tag<select id="r-tag"><option value="">Any</option>${tags.map((s) => opt(s, revF.tag)).join('')}</select></label>
       <label>Search<input id="r-q" type="text" placeholder="notes, topic, image notes…" value="${esc(revF.q)}"></label>
@@ -785,6 +786,7 @@ async function viewRevision() {
         && (!revF.subject || subjectOf(q) === revF.subject)
         && (!revF.topic || topicOf(q, 'topic') === revF.topic)
         && (!revF.status || (revF.status === 'notcorrect' ? s !== 'correct' : s === revF.status))
+        && (!revF.difficulty || (revF.difficulty === 'none' ? !a.difficulty : a.difficulty === revF.difficulty))
         && (!revF.mistake || (a.mistakes || []).includes(revF.mistake))
         && (!revF.tag || (a.tags || []).includes(revF.tag))
         && (!revF.revisit || a.revisit)
@@ -798,14 +800,14 @@ async function viewRevision() {
         <div class="thumb">${thumb ? `<img src="${imgUrl(t.id, thumb)}" alt="" loading="lazy">` : ''}</div>
         <div class="body">
           <div class="row"><span class="status ${s}">${STATUS[s].label}</span><span class="grow"></span>${(a.attachments || []).length ? `<span class="muted small" title="Your images">📎 ${a.attachments.length}</span>` : ''}${a.revisit ? '<span style="color:#f5a400">★</span>' : ''}<span class="muted small">Q${q.n} · ${esc(t.name)}</span></div>
-          <div class="chips" style="margin-top:8px">${[q.subject, q.chapter || q.topic, ...(a.mistakes || []), ...(a.tags || [])].filter(Boolean).map((x) => `<span class="tag">${esc(x)}</span>`).join('')}</div>
+          <div class="chips" style="margin-top:8px">${a.difficulty ? `<span class="tag diff ${esc(a.difficulty.toLowerCase())}">${esc(a.difficulty)}</span>` : ''}${[q.subject, q.chapter || q.topic, ...(a.mistakes || []), ...(a.tags || [])].filter(Boolean).map((x) => `<span class="tag">${esc(x)}</span>`).join('')}</div>
           ${a.notes ? `<div class="note">${esc(a.notes)}</div>` : ''}
         </div></a>`;
     }).join('') || '<p class="muted">No questions match.</p>';
   };
   draw();
   const bind = (elId, key, prop = 'value') => document.getElementById(elId).addEventListener(prop === 'checked' ? 'change' : 'input', (e) => { revF[key] = e.target[prop]; draw(); });
-  bind('r-test', 'test'); bind('r-subject', 'subject'); bind('r-topic', 'topic'); bind('r-status', 'status'); bind('r-mistake', 'mistake'); bind('r-tag', 'tag'); bind('r-q', 'q'); bind('r-revisit', 'revisit', 'checked');
+  bind('r-test', 'test'); bind('r-subject', 'subject'); bind('r-topic', 'topic'); bind('r-status', 'status'); bind('r-difficulty', 'difficulty'); bind('r-mistake', 'mistake'); bind('r-tag', 'tag'); bind('r-q', 'q'); bind('r-revisit', 'revisit', 'checked');
 }
 
 // ---------------------------------------------------------------- settings

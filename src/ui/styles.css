@@ -114,6 +114,10 @@ label.field > span, .field-label { display: block; font-size: 12px; font-weight:
 .chip .x { opacity: .6; margin-left: 2px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .tag { display: inline-block; padding: 2px 8px; border-radius: 6px; background: var(--surface-2); color: var(--text-2); font-size: 12px; }
+.tag.diff { font-weight: 600; }
+.tag.diff.easy { color: var(--correct-text); }
+.tag.diff.medium { color: #a36f00; }
+.tag.diff.hard { color: var(--incorrect-text); }
 
 .status { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; font-size: 13px; }
 .status::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--c); }

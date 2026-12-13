@@ -60,7 +60,7 @@ module.exports = async function e2e({ importer, store, getWin }) {
     console.log(`✓ re-detect checks passed (${rr.subjects}/${rr.total} subjects, ${rr.chapters} chapters)`);
 
     // Add some analysis so the screenshots show real content.
-    store.updateQuestion(t.id, 2, { analysis: { mistakes: ['Calculation error', 'Time pressure'], tags: ['Revise'], notes: 'Sign error while integrating.', confidence: '50-50', revisit: true, done: true } });
+    store.updateQuestion(t.id, 2, { analysis: { mistakes: ['Calculation error', 'Time pressure'], tags: ['Revise'], notes: 'Sign error while integrating.', confidence: '50-50', difficulty: 'Hard', revisit: true, done: true } });
     store.updateQuestion(t.id, 6, { analysis: { mistakes: ['Concept gap'], notes: 'Did not know about inductive effect order.' } });
     store.updateQuestion(t.id, 3, { analysis: { mistakes: ['Time pressure'] } });
 
@@ -115,6 +115,20 @@ module.exports = async function e2e({ importer, store, getWin }) {
     await js(`document.querySelector('#topicby [data-by="topic"]').click()`); await sleep(600);
     console.log('✓ topic-wise review and time spent checks passed');
     await shoot('#/revision', 'revision');
+    // Revision bank: filter by your own difficulty rating.
+    const revNs = () => js(`[...document.querySelectorAll('#r-list .rev-card')].map(a => a.getAttribute('href').split('/q/')[1])`);
+    const setDiff = (v) => js(`(() => { const s = document.getElementById('r-status'); s.value = ''; s.dispatchEvent(new Event('input')); const d = document.getElementById('r-difficulty'); d.value = ${JSON.stringify(v)}; d.dispatchEvent(new Event('input')); })()`);
+    await setDiff('Hard'); await sleep(300);
+    assert.deepStrictEqual(await revNs(), ['2'], 'difficulty filter shows only Hard questions');
+    assert.strictEqual(await js(`document.querySelector('#r-list .tag.diff').textContent`), 'Hard', 'difficulty shown on card');
+    fs.writeFileSync(path.join(out, 'revision-difficulty.png'), (await win.webContents.capturePage()).toPNG());
+    await setDiff('Easy'); await sleep(300);
+    assert.deepStrictEqual(await revNs(), [], 'no Easy questions');
+    await setDiff('none'); await sleep(300);
+    assert.ok(!(await revNs()).includes('2') && (await revNs()).length > 0, 'Not rated excludes rated questions');
+    await setDiff(''); await sleep(300);
+    await js(`(() => { const s = document.getElementById('r-status'); s.value = 'notcorrect'; s.dispatchEvent(new Event('input')); })()`);
+    console.log('✓ revision bank difficulty filter works');
     await shoot('#/settings', 'settings');
 
     // UI save round-trip: toggle a mistake chip and check it lands on disk.
