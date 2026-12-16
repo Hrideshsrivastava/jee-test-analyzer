@@ -112,7 +112,7 @@ app.whenReady().then(() => {
     if (r.response !== 0) return false;
     store.deleteTest(id); return true;
   });
-  h('import:start', (url) => importer.run(url));
+  h('import:start', (url, opts) => importer.run(url, opts));
   h('import:cancel', () => importer.cancel());
   h('import:show', () => importer.showWindow());
   h('platform:logout', () => logoutPlatform());

@@ -239,6 +239,8 @@ table.data tr.click:hover td { background: var(--surface-2); }
 @keyframes atblink { 50% { opacity: .45; } }
 .qtimer { display: inline-flex; align-items: baseline; gap: 4px; border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 4px 10px; font: inherit; cursor: pointer; color: var(--text); }
 .qtimer b { font-size: 15px; }
+.ttimer { display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 12px; border-radius: 8px; background: var(--accent-soft); }
+.ttimer b { font-size: 15px; color: var(--accent); }
 .qtimer.paused { opacity: .7; border-style: dashed; }
 .qtimer.paused .ico { filter: grayscale(1); }
 details.site summary { cursor: pointer; color: var(--text-2); font-size: 13px; margin: 6px 0; }

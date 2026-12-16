@@ -11,11 +11,12 @@ The solution is imported with each question. The app gives every question up to 
 solution to load (it moves on as soon as it's there), scrolls to it and opens a "View solution"
 toggle if there is one. If the page never shows it, the solution image is taken from the page's
 own data; a solution written as text or formulas is saved as a screenshot. Press **S** on a
-question to show or hide it.
+question to show or hide it. Untick **Load solutions** on the import page for a faster import;
+the Solution section then stays empty.
 
 - **One question at a time.** Each question is shown on its own, with what you marked next to the correct answer. A wrong answer is highlighted in red, and for option questions the options A–D show which one you picked and which one was right.
 - **Analysis timer:** click **⏱ Analysis timer** in the top bar and give yourself 1, 2 or 3 hours (or any time) to analyse a test. The countdown stays on every page, can be paused, and turns red when time is up.
-- **Time per question:** each question page has its own timer that runs while the question is open and stops when you move to another question (it also pauses when the analysis timer is paused or the window is minimised). Your time is saved per question and comes back when you return; the test overview shows your total analysis time.
+- **Time per question:** each question page has its own timer that runs while the question is open and stops when you move to another question (it also pauses when the analysis timer is paused or the window is minimised). Your time is saved per question and comes back when you return. The total for the whole test shows on the left of the question page (the question's own timer is on the right) and on the test overview.
 - **Question drawer:** on a question page, move the mouse to the right edge (or press Q) and a panel slides in with every question number coloured by status. Filter by subject, chapter, topic, difficulty and status (All / Correct / Incorrect / Skipped / Review, with counts); Prev/Next then walk only through those questions.
 - **Your own images per question:** paste screenshots with Ctrl+V, drag in photos of your rough work, or pick image files. Each image gets its own note, and you can click it to view full size.
 - **Copy any image:** right-click a question image or one of your own images and choose **Copy image** to paste it into notes, WhatsApp or a doc, or **Save image as…** to save it.

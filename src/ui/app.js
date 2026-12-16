@@ -187,6 +187,8 @@ async function viewImport() {
         <label class="field"><span>Link to the test's solutions page</span>
           <input id="url" type="url" placeholder="https://…" ${s.running ? 'disabled' : ''} value="${esc(s.url || '')}">
         </label>
+        <label class="row check" style="margin:2px 0 14px;gap:8px;align-items:flex-start"><input type="checkbox" id="withsol" ${localStorage.getItem('jta-import-solutions') === '0' ? '' : 'checked'} ${s.running ? 'disabled' : ''} style="width:auto;margin-top:3px">
+          <span><b>Load solutions</b> with the questions<br><span class="muted small">Slower: each question gets up to 15 seconds for its solution to load. Untick for a faster import; the Solution section then stays empty.</span></span></label>
         <div class="row">
           <button id="go" class="btn primary" ${s.running ? 'disabled' : ''}>Start import</button>
           ${s.running ? '<button id="show" class="btn">Show test window</button><button id="cancel" class="btn danger">Cancel</button>' : ''}
@@ -211,10 +213,12 @@ async function viewImport() {
   const start = async () => {
     const url = document.getElementById('url').value.trim();
     if (!url) return toast('Paste the test link first');
+    const solutions = document.getElementById('withsol').checked;
+    localStorage.setItem('jta-import-solutions', solutions ? '1' : '0');
     importState = { running: true, lines: [], done: 0, total: 0, resultId: null, error: null, url };
     render();
     try {
-      const r = await api.importer.start(url);
+      const r = await api.importer.start(url, { solutions });
       importState.resultId = r.id;
       toast(`Imported ${r.count} questions`);
       location.hash = `#/test/${r.id}`;
@@ -512,6 +516,7 @@ async function viewQuestion(id, nStr) {
   const st = statusOf(q);
   const solImgs = [...(q.images.solution || []), ...(q.images.solutionShots || [])];
   const hasSol = solImgs.length > 0;
+  const solSkipped = !hasSol && t.solutionsLoaded === false;
   const timed = t.questions.filter((x) => x.timeSec != null && x.timeSec > 0);
   const avgTime = timed.length ? Math.round(timed.reduce((a2, x) => a2 + x.timeSec, 0) / timed.length) : 0;
   const slow = avgTime && q.timeSec != null && q.timeSec > avgTime * 1.5;
@@ -524,6 +529,7 @@ async function viewQuestion(id, nStr) {
   $view.innerHTML = `
     <div class="qnav">
       <a class="btn ghost" href="#/test/${id}">← ${esc(t.name)}</a>
+      <span class="ttimer" id="ttimer" title="Total time you've spent analysing this test, across all its questions"><span class="muted small">Total on this test</span> <b class="num" id="ttimer-v">${fmtClock(t.questions.reduce((s2, x) => s2 + (x.analysis?.analysisSec || 0), 0))}</b></span>
       <span class="grow"></span>
       ${filterLabel ? `<span class="tag">Showing: ${esc(filterLabel)}</span>` : ''}
       <a class="btn sm top-nav ${prev ? '' : 'disabled'}" ${prev ? `href="#/test/${id}/q/${prev.n}"` : 'aria-disabled="true"'}>← Prev <span class="kbd">←</span></a>
@@ -554,7 +560,8 @@ async function viewQuestion(id, nStr) {
           <div class="sol-body" style="margin-top:12px">
             ${solImgs.map((f) => `<img class="qimg" src="${imgUrl(id, f)}" alt="Solution ${q.n}">`).join('')}
           </div>
-        </div>` : ''}
+        </div>` : solSkipped ? `<div class="solution" id="sol"><div class="row"><h2 class="grow">Solution</h2></div>
+          <p class="muted small sol-empty" style="margin:6px 0 0">Solutions weren't loaded for this test. To add them, import the same link again with <b>Load solutions</b> ticked (your notes are kept).</p></div>` : ''}
       </div>
 
       <div class="card" id="attach-card">
@@ -790,7 +797,7 @@ async function viewQuestion(id, nStr) {
       (m, close) => { m.classList.add('wide'); m.querySelector('[data-close]').addEventListener('click', close); });
   });
   const drawer = mountQuestionDrawer(id, navF);
-  const qtimer = mountQuestionTimer(id, n, a);
+  const qtimer = mountQuestionTimer(id, n, a, t.questions.filter((x) => x.n !== n).reduce((s2, x) => s2 + (x.analysis?.analysisSec || 0), 0));
   window.scrollTo(0, drawerState.keepScroll ?? 0); drawerState.keepScroll = null;
   return () => { qtimer.stop(); drawer.cleanup(); document.removeEventListener('keydown', onKey); document.removeEventListener('paste', onPaste); document.removeEventListener('focusin', onFocusIn); flush(); };
 }
@@ -892,9 +899,10 @@ const analysisTimer = (() => {
   return api_;
 })();
 
-function mountQuestionTimer(testId, n, a) {
+function mountQuestionTimer(testId, n, a, othersSec = 0) {
   let total = a.analysisSec || 0, paused = false, last = performance.now(), unsaved = 0, stopped = false;
   const btn = document.getElementById('qtimer'), v = document.getElementById('qtimer-v'), lab = document.getElementById('qtimer-l');
+  const tv = document.getElementById('ttimer-v');
   // Runs while this question is open, the window is visible, and the analysis countdown isn't paused.
   const running = () => !stopped && !paused && document.visibilityState === 'visible' && !(analysisTimer.active() && !analysisTimer.running());
   const persist = () => {
@@ -908,6 +916,7 @@ function mountQuestionTimer(testId, n, a) {
     if (unsaved >= 5) persist();
     const on = running();
     if (v) v.textContent = fmtClock(Math.floor(total));
+    if (tv) tv.textContent = fmtClock(Math.floor(othersSec + total));
     if (btn) { btn.classList.toggle('paused', !on); btn.title = on ? 'Time you\'ve spent analysing this question. Click to pause.' : 'Paused. Click to resume.'; }
     if (lab) lab.textContent = on ? 'on this question' : (analysisTimer.active() && !analysisTimer.running() ? 'paused with the analysis timer' : 'paused');
   };

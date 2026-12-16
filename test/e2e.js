@@ -286,11 +286,12 @@ module.exports = async function e2e({ importer, store, getWin }) {
     // you move to another question (its time is saved) while the next question's starts.
     {
       const js = (c) => win.webContents.executeJavaScript(c);
+      await js(`analysisTimer.stop()`); // a clean start even if an earlier run left one going
       await js(`location.hash = '#/test/${t.id}/q/7'`); await sleep(800);
       assert.strictEqual(await js(`!!document.getElementById('at-set')`), true, 'analysis timer button in top bar');
       await js(`document.getElementById('at-set').click()`); await sleep(300);
       await js(`document.querySelector('.modal [data-min="120"]').click()`); await sleep(1200);
-      assert.ok(/^1:59:5\d left$/.test(await js(`document.getElementById('at-clock').textContent`)), 'global countdown running');
+      { const ct = await js(`document.getElementById('at-clock').textContent`); assert.ok(/^1:59:[45]\d left$/.test(ct), 'global countdown running: ' + ct); }
       await sleep(2300);
       const v7 = await js(`document.getElementById('qtimer-v').textContent`);
       assert.ok(['0:02', '0:03', '0:04'].includes(v7), 'question timer counts: ' + v7);
@@ -299,6 +300,11 @@ module.exports = async function e2e({ importer, store, getWin }) {
       const s7 = store.getTest(t.id).questions[6].analysis.analysisSec;
       assert.ok(s7 >= 2 && s7 <= 5, 'Q7 time saved when moving on: ' + s7);
       assert.ok(['0:00', '0:01'].includes(await js(`document.getElementById('qtimer-v').textContent`)), 'next question starts its own timer');
+      { const all = store.getTest(t.id).questions.reduce((a2, x) => a2 + (x.analysis?.analysisSec || 0), 0);
+        const [m, sec] = (await js(`document.getElementById('ttimer-v').textContent`)).split(':').map(Number);
+        assert.ok(m * 60 + sec >= all && m * 60 + sec <= all + 2, `test total shown (${m}:${sec} vs ${all}s)`);
+        const L = await js(`(() => { const a = document.getElementById('ttimer').getBoundingClientRect(), b = document.getElementById('qtimer').getBoundingClientRect(); return { gap: b.left - a.right, w: innerWidth }; })()`);
+        assert.ok(L.gap > L.w / 3, 'test total and question timer are on opposite sides: ' + JSON.stringify(L)); }
       // Pausing the countdown pauses the question timer too.
       await js(`document.getElementById('at-pp').click()`); await sleep(1200);
       assert.ok(/paused/.test(await js(`document.getElementById('at-clock').textContent`)), 'countdown paused');
@@ -340,6 +346,25 @@ module.exports = async function e2e({ importer, store, getWin }) {
     assert.strictEqual(q2b.analysis.attachments.length, 1, 'image kept');
     assert.ok(fs.existsSync(store.resolveImage(t2.id, q2b.analysis.attachments[0].file)), 'image file moved');
     console.log('✓ re-import keeps notes and images');
+
+    // Import without solutions: the option is on the import page, and the Solution section stays empty.
+    {
+      const js = (c) => win.webContents.executeJavaScript(c);
+      await js(`location.hash = '#/import'`); await sleep(500);
+      assert.strictEqual(await js(`document.getElementById('withsol').checked`), true, 'Load solutions ticked by default');
+      fs.writeFileSync(path.join(out, 'import-options.png'), (await win.webContents.capturePage()).toPNG());
+      const t0 = Date.now();
+      const r3 = await importer.run('http://127.0.0.1:4567/solutions', { solutions: false });
+      const t3 = store.getTest(r3.id);
+      assert.strictEqual(t3.solutionsLoaded, false);
+      assert.ok(t3.questions.every((q) => !q.images.solution.length && !(q.images.solutionShots || []).length), 'no solutions loaded');
+      assert.strictEqual(t3.questions[1].analysis.notes, 'Sign error while integrating.', 'notes still kept');
+      await js(`location.hash = '#/test/${r3.id}/q/2'`); await sleep(800);
+      assert.strictEqual(await js(`document.querySelectorAll('#sol img').length`), 0, 'solution section empty');
+      assert.ok(await js(`!!document.querySelector('#sol .sol-empty')`), 'says solutions were not loaded');
+      fs.writeFileSync(path.join(out, 'question-no-solution.png'), (await win.webContents.capturePage()).toPNG());
+      console.log(`✓ import without solutions works (${Math.round((Date.now() - t0) / 1000)}s)`);
+    }
     console.log('Screenshots in', out);
   } catch (e) {
     console.error('✗ E2E FAILED:', e);

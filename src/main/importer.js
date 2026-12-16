@@ -63,7 +63,9 @@ class Importer {
 
   log(msg, extra = {}) { this.send('import:progress', { msg, ...extra }); }
 
-  async run(url) {
+  /** @param {{solutions?: boolean}} opts  solutions: false skips loading solutions (faster import). */
+  async run(url, opts = {}) {
+    this.loadSolutions = opts.solutions !== false;
     if (this.running) throw new Error('An import is already running.');
     if (!/^https?:\/\//i.test(url)) throw new Error('Please paste a full link starting with https://');
     this.running = true; this.cancelled = false;
@@ -143,7 +145,7 @@ class Importer {
     await sleep(800);
     const chips = await this.exec('__JTA__.chips()');
     const tabs = await this.exec('__JTA__.tabCounts()');
-    this.log(`Found ${chips.length} questions. Reading them one by one…`, { phase: 'reading', total: chips.length, done: 0 });
+    this.log(`Found ${chips.length} questions. Reading them one by one${this.loadSolutions ? ', with solutions (up to 15 seconds each)' : ' (solutions not loaded)'}…`, { phase: 'reading', total: chips.length, done: 0 });
 
     const id = 't' + Date.now().toString(36);
     const imgDir = this.store.imageDir(id);
@@ -176,7 +178,7 @@ class Importer {
       // The solution often loads after the question (separate request / lazy on scroll / a toggle).
       // Bring it into view and give it up to 15 seconds, moving on as soon as it's there.
       let netEntry = null;
-      {
+      if (this.loadSolutions) {
         const s0 = Date.now();
         let lastLog = 0;
         while (Date.now() - s0 < SOLUTION_WAIT_MS) {
@@ -194,8 +196,8 @@ class Importer {
           const d2 = await this.exec('__JTA__.read()').catch(() => null);
           if (d2 && d2.number === chip.n) data = d2;
         }
-        if (!netEntry) netEntry = net.find(data.questionImages.map((i) => i.src));
       }
+      if (!netEntry) netEntry = net.find(data.questionImages.map((i) => i.src));
 
       const q = {
         n: chip.n,
@@ -238,6 +240,7 @@ class Importer {
 
       // Solution: the images on the page; else the ones in the page's data; else screenshots
       // of a text/formula solution.
+      if (this.loadSolutions) {
       const domSol = data.solutionImages.filter((i) => i.complete || i.w > 0).map((i) => i.src);
       const solSrcs = domSol.length ? domSol : (netEntry ? netEntry.solutions : []);
       q.sources.solution = solSrcs;
@@ -257,6 +260,7 @@ class Importer {
       if (!q.images.solution.length && !q.images.solutionShots.length) {
         missingSolutions++;
         this.log(`Question ${chip.n}: no solution found on the page.`);
+      }
       }
 
       // The student's marked answer from page data, if the page didn't show it in a readable way.
@@ -300,6 +304,7 @@ class Importer {
       importedAt: new Date().toISOString(),
       takenOn: new Date().toISOString().slice(0, 10),
       siteCounts: tabs,
+      solutionsLoaded: this.loadSolutions,
       notes: '',
       questions,
     };
