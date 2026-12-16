@@ -30,7 +30,17 @@ module.exports = async function e2e({ importer, store, getWin }) {
       assert.strictEqual(q.topic, 'Topic ' + src.n, `topic q${q.n}`);
       { const k = Math.ceil(src.n / 2); assert.strictEqual(q.chapter, ['Physics', 'Physics', 'Chemistry', 'Mathematics', 'Mathematics'][k - 1] + ' chapter ' + k, `chapter q${q.n}`); }
       assert.strictEqual(q.images.question.length, 1, `question image q${q.n}`);
-      assert.strictEqual(q.images.solution.length, 0, `solutions are not downloaded q${q.n}`);
+      if (src.n === 5) {
+        // Written (text/formula) solution: saved as a screenshot.
+        assert.strictEqual(q.images.solution.length, 0, 'text solution has no image q5');
+        assert.ok(q.images.solutionShots.length >= 1, 'text solution saved as screenshot q5');
+        for (const f of q.images.solutionShots) assert.ok(fs.statSync(store.resolveImage(t.id, f)).size > 500, 'solution screenshot saved');
+      } else {
+        // Q3: lazy, far down the panel; Q7: behind "View Solution"; Q9: only in the page data.
+        assert.strictEqual(q.images.solution.length, 1, `solution image q${q.n}`);
+        assert.ok(q.sources.solution[0].includes(src.s), `right solution image q${q.n}`);
+        assert.ok(fs.statSync(store.resolveImage(t.id, q.images.solution[0])).size > 500, `solution file saved q${q.n}`);
+      }
       assert.ok(q.sources.question[0].includes(src.q), `right question image q${q.n}`);
       for (const f of q.images.question) assert.ok(fs.statSync(store.resolveImage(t.id, f)).size > 500, 'image file saved');
       assert.ok(!q.images.answerShot, `no options screenshot q${q.n}`);
@@ -40,6 +50,8 @@ module.exports = async function e2e({ importer, store, getWin }) {
     assert.strictEqual(q2.marks, -1); assert.strictEqual(q2.timeSec, 82); assert.strictEqual(q2.bookmarked, true);
     assert.strictEqual(t.questions[0].marks, 4); assert.strictEqual(t.questions[0].yourAnswer, 'B');
     assert.strictEqual(t.questions[2].yourAnswer, null);
+    assert.strictEqual(t.questions[5].yourAnswer, 'A, C', 'marked options read from page data when the page does not show them');
+    assert.ok(!progress.some((m) => /no solution found/i.test(m || '')), 'every question got its solution');
     assert.ok(t.questions.every((q) => !/^[a-z0-9]{16,}$/i.test(q.subject || '') && !/^[a-z0-9]{16,}$/i.test(q.chapter || '')), 'no raw IDs shown as names');
     console.log('✓ import checks passed (IDs resolved to names, unnamed subject → "Subject 1")');
 
@@ -79,7 +91,9 @@ module.exports = async function e2e({ importer, store, getWin }) {
     assert.strictEqual(timeBox, '1m 22s', 'time spent shown');
     assert.strictEqual(await win.webContents.executeJavaScript(`!!document.querySelector('details.site')`), false, 'no options screenshot section');
 
-    assert.strictEqual(await win.webContents.executeJavaScript(`!!document.getElementById('sol')`), false, 'no empty solution section');
+    assert.strictEqual(await win.webContents.executeJavaScript(`document.querySelectorAll('#sol .sol-body img').length`), 1, 'solution shown on question page');
+    assert.strictEqual(await win.webContents.executeJavaScript(`document.querySelector('.answers .box.mine').classList.contains('wrongpick')`), true, 'wrong answer highlighted');
+    assert.strictEqual(await win.webContents.executeJavaScript(`document.querySelector('.answers .box.mine .verdict').textContent`), '✗ Wrong', 'wrong verdict shown');
     assert.strictEqual(await win.webContents.executeJavaScript(`document.querySelector('.answers .box:not(.mine) b').textContent`), '13', 'correct answer shown');
 
     // Right-click "Copy image" puts the real image file on the clipboard.
@@ -251,6 +265,59 @@ module.exports = async function e2e({ importer, store, getWin }) {
       await js(`document.getElementById('qd-close').click()`); await sleep(400);
       assert.strictEqual(await js(`document.getElementById('qdrawer').classList.contains('open')`), false, 'close button hides drawer');
       console.log('✓ question drawer checks passed');
+    }
+
+    // Marked vs correct option (Q6: marked A and C, correct is B), and the solution, open.
+    {
+      const js = (c) => win.webContents.executeJavaScript(c);
+      await js(`localStorage.setItem('jta-show-solution', '1'); location.hash = '#/test/${t.id}/q/6'`); await sleep(800);
+      await js(`if (document.getElementById('sol').classList.contains('hidden')) document.getElementById('togsol').click()`); await sleep(300);
+      const o = await js(`({ wrong: [...document.querySelectorAll('.optrow .opt.wrong')].map(e => e.textContent), right: [...document.querySelectorAll('.optrow .opt.right')].map(e => e.textContent), mine: document.querySelector('.answers .box.mine b').textContent })`);
+      assert.deepStrictEqual(o, { wrong: ['A ✗you', 'C ✗you'], right: ['B ✓'], mine: 'A, C' }, 'marked and correct options highlighted');
+      fs.writeFileSync(path.join(out, 'question-marked-answer.png'), (await win.webContents.capturePage()).toPNG());
+      await js(`location.hash = '#/test/${t.id}/q/5'`); await sleep(800);
+      assert.ok(await js(`document.querySelectorAll('#sol .sol-body img').length >= 1`), 'text solution screenshot shown');
+      fs.writeFileSync(path.join(out, 'question-text-solution.png'), (await win.webContents.capturePage()).toPNG());
+      await js(`document.getElementById('togsol').click()`); await sleep(200);
+      console.log('✓ marked answer and solution checks passed');
+    }
+
+    // Timers: a global analysis countdown in the top bar, and a per-question timer that stops when
+    // you move to another question (its time is saved) while the next question's starts.
+    {
+      const js = (c) => win.webContents.executeJavaScript(c);
+      await js(`location.hash = '#/test/${t.id}/q/7'`); await sleep(800);
+      assert.strictEqual(await js(`!!document.getElementById('at-set')`), true, 'analysis timer button in top bar');
+      await js(`document.getElementById('at-set').click()`); await sleep(300);
+      await js(`document.querySelector('.modal [data-min="120"]').click()`); await sleep(1200);
+      assert.ok(/^1:59:5\d left$/.test(await js(`document.getElementById('at-clock').textContent`)), 'global countdown running');
+      await sleep(2300);
+      const v7 = await js(`document.getElementById('qtimer-v').textContent`);
+      assert.ok(['0:02', '0:03', '0:04'].includes(v7), 'question timer counts: ' + v7);
+      fs.writeFileSync(path.join(out, 'question-timers.png'), (await win.webContents.capturePage()).toPNG());
+      await js(`location.hash = '#/test/${t.id}/q/8'`); await sleep(900);
+      const s7 = store.getTest(t.id).questions[6].analysis.analysisSec;
+      assert.ok(s7 >= 2 && s7 <= 5, 'Q7 time saved when moving on: ' + s7);
+      assert.ok(['0:00', '0:01'].includes(await js(`document.getElementById('qtimer-v').textContent`)), 'next question starts its own timer');
+      // Pausing the countdown pauses the question timer too.
+      await js(`document.getElementById('at-pp').click()`); await sleep(1200);
+      assert.ok(/paused/.test(await js(`document.getElementById('at-clock').textContent`)), 'countdown paused');
+      const p1 = await js(`document.getElementById('qtimer-v').textContent`); await sleep(2100);
+      assert.strictEqual(await js(`document.getElementById('qtimer-v').textContent`), p1, 'question timer paused with the countdown');
+      assert.strictEqual(await js(`document.getElementById('qtimer-l').textContent`), 'paused with the analysis timer');
+      await js(`document.getElementById('at-pp').click()`); await sleep(300);
+      // Coming back to Q7 continues from its saved time.
+      await js(`location.hash = '#/test/${t.id}/q/7'`); await sleep(800);
+      assert.ok(await js(`document.getElementById('qtimer-v').textContent`) >= '0:0' + s7, 'Q7 continues from saved time');
+      // Time's up.
+      await js(`analysisTimer.start(1)`); await sleep(2200);
+      assert.ok(/^Time's up/.test(await js(`document.getElementById('at-clock').textContent`)), 'time up shown');
+      assert.ok(await js(`document.getElementById('atimer').classList.contains('over')`), 'time up highlighted');
+      await js(`analysisTimer.stop()`); await sleep(200);
+      assert.strictEqual(await js(`!!document.getElementById('at-set')`), true, 'timer cleared');
+      await js(`location.hash = '#/test/${t.id}'`); await sleep(800);
+      assert.ok(await js(`[...document.querySelectorAll('.tile .label')].some(l => l.textContent === 'Analysis time')`), 'overview shows total analysis time');
+      console.log('✓ analysis timer and per-question timer checks passed');
     }
 
     // Backup round trip
