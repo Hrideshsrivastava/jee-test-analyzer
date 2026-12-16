@@ -1,11 +1,23 @@
 // Opens the test link in a built-in browser window (with its own saved login),
-// waits for the solutions page, clicks through every question and saves it locally.
-// Solution images are intentionally NOT downloaded (they slowed imports down a lot);
-// the correct answer shown on the page is saved instead.
+// waits for the solutions page, clicks through every question and saves it locally,
+// with its solution: each question gets up to 15 seconds for its solution to load.
+//
+// Why solutions used to go missing, and what this does about each:
+// - The import window was throttled by Chromium when it wasn't in front, so the page's lazy
+//   loaders and timers barely ran: backgroundThrottling is now off.
+// - Only the page and one panel were scrolled; a solution in a nested scroll area stayed
+//   off-screen. Every scrollable ancestor is scrolled and the solution put in view.
+// - 8 seconds wasn't always enough; now up to 15 per question (moving on as soon as it's in).
+// - Solutions written as text/formulas had no image, so nothing showed in the app. They are
+//   now saved as screenshots.
+// - As a fallback the solution image is read from the page's own data (see netdata.js).
 const { BrowserWindow, session } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { applyMeta, isIdLike, isSlug } = require('./subjects');
+const { NetIndex, markedToText } = require('./netdata');
+
+const SOLUTION_WAIT_MS = 15000;
 
 const PARTITION = 'persist:test-platform';
 const READER = fs.readFileSync(path.join(__dirname, '..', 'scraper', 'page-reader.js'), 'utf8');
@@ -51,7 +63,9 @@ class Importer {
 
   log(msg, extra = {}) { this.send('import:progress', { msg, ...extra }); }
 
-  async run(url) {
+  /** @param {{solutions?: boolean}} opts  solutions: false skips loading solutions (faster import). */
+  async run(url, opts = {}) {
+    this.loadSolutions = opts.solutions !== false;
     if (this.running) throw new Error('An import is already running.');
     if (!/^https?:\/\//i.test(url)) throw new Error('Please paste a full link starting with https://');
     this.running = true; this.cancelled = false;
@@ -80,7 +94,7 @@ class Importer {
     this.win = new BrowserWindow({
       width: 1200, height: 950, show: true, title: 'Test page — log in if asked',
       autoHideMenuBar: true,
-      webPreferences: { partition: PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true },
+      webPreferences: { partition: PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
     });
     const wc = this.win.webContents;
     wc.setWindowOpenHandler(({ url: u }) => { wc.loadURL(u); return { action: 'deny' }; });
@@ -131,13 +145,15 @@ class Importer {
     await sleep(800);
     const chips = await this.exec('__JTA__.chips()');
     const tabs = await this.exec('__JTA__.tabCounts()');
-    this.log(`Found ${chips.length} questions. Reading them one by one…`, { phase: 'reading', total: chips.length, done: 0 });
+    this.log(`Found ${chips.length} questions. Reading them one by one${this.loadSolutions ? ', with solutions (up to 15 seconds each)' : ' (solutions not loaded)'}…`, { phase: 'reading', total: chips.length, done: 0 });
 
     const id = 't' + Date.now().toString(36);
     const imgDir = this.store.imageDir(id);
     const ses = session.fromPartition(PARTITION);
     const questions = [];
+    const net = new NetIndex(payloads);
     let prevSig = null;
+    let missingSolutions = 0;
 
     for (const chip of chips) {
       if (this.cancelled) throw new Error('Import cancelled.');
@@ -158,6 +174,30 @@ class Importer {
         this.log(`Question ${chip.n}: could not open it, skipping.`);
         continue;
       }
+
+      // The solution often loads after the question (separate request / lazy on scroll / a toggle).
+      // Bring it into view and give it up to 15 seconds, moving on as soon as it's there.
+      let netEntry = null;
+      if (this.loadSolutions) {
+        const s0 = Date.now();
+        let lastLog = 0;
+        while (Date.now() - s0 < SOLUTION_WAIT_MS) {
+          if (this.cancelled) throw new Error('Import cancelled.');
+          if (data.solutionReady) break;
+          const el = Date.now() - s0;
+          netEntry = net.find(data.questionImages.map((i) => i.src));
+          // Page data has the solution image, but the page isn't showing it: don't wait the full 15s.
+          if (netEntry && netEntry.solutions.length && el > 4000) break;
+          // A text/formula solution with no image: give images 5s to appear, then take a screenshot.
+          if (data.solutionHasContent && !data.solutionImages.length && el > 5000) break;
+          if (el - lastLog > 5000 && el > 4000) { lastLog = el; this.log(`Question ${chip.n}: waiting for the solution to load…`); }
+          await this.exec(`__JTA__.revealSolution(${chip.n})`).catch(() => {});
+          await sleep(400);
+          const d2 = await this.exec('__JTA__.read()').catch(() => null);
+          if (d2 && d2.number === chip.n) data = d2;
+        }
+      }
+      if (!netEntry) netEntry = net.find(data.questionImages.map((i) => i.src));
 
       const q = {
         n: chip.n,
@@ -180,8 +220,8 @@ class Importer {
         questionText: data.questionText,
         solutionText: data.solutionText,
         answerText: data.answerText,
-        images: { question: [], solution: [], questionShot: null },
-        sources: { question: data.questionImages.map((i) => i.src) },
+        images: { question: [], solution: [], solutionShots: [], questionShot: null },
+        sources: { question: data.questionImages.map((i) => i.src), solution: [] },
         analysis: {},
       };
 
@@ -197,6 +237,37 @@ class Importer {
         } catch (e) { this.log(`Question ${chip.n}: image download failed (${e.message})`); return null; }
       };
       for (const [i, im] of data.questionImages.entries()) { const f = await grab(im.src, `q${chip.n}-${i}`); if (f) q.images.question.push(f); }
+
+      // Solution: the images on the page; else the ones in the page's data; else screenshots
+      // of a text/formula solution.
+      if (this.loadSolutions) {
+      const domSol = data.solutionImages.filter((i) => i.complete || i.w > 0).map((i) => i.src);
+      const solSrcs = domSol.length ? domSol : (netEntry ? netEntry.solutions : []);
+      q.sources.solution = solSrcs;
+      for (const [i, src] of solSrcs.entries()) { const f = await grab(src, `s${chip.n}-${i}`); if (f) q.images.solution.push(f); }
+      if (!q.images.solution.length && data.solutionHasContent) {
+        for (let i = 0; i < 4; i++) {
+          const sl = await this.exec(`__JTA__.solutionSlice(${i})`).catch(() => null);
+          if (!sl) break;
+          await sleep(150);
+          try {
+            const img = await wc.capturePage(sl.rect);
+            if (!img.isEmpty()) { const file = `ss${chip.n}-${i}.png`; fs.writeFileSync(path.join(imgDir, file), img.toPNG()); q.images.solutionShots.push(file); }
+          } catch {}
+          if (!sl.more) break;
+        }
+      }
+      if (!q.images.solution.length && !q.images.solutionShots.length) {
+        missingSolutions++;
+        this.log(`Question ${chip.n}: no solution found on the page.`);
+      }
+      }
+
+      // The student's marked answer from page data, if the page didn't show it in a readable way.
+      if (!q.yourAnswer && netEntry && netEntry.marked !== undefined) {
+        q.yourAnswer = markedToText(netEntry.marked, netEntry.record, /numer|integer|decimal/i.test(q.type || ''));
+      }
+      await this.exec('__JTA__.scrollTop()').catch(() => {});
 
       // Only if the question has no image (e.g. a text question): keep a picture of it.
       const shot = async (which, name) => {
@@ -214,7 +285,7 @@ class Importer {
       if (!q.images.question.length) q.images.questionShot = await shot('question', `qs${chip.n}`);
 
       questions.push(q);
-      this.log(`Question ${chip.n} saved (${q.status}).`, { phase: 'reading', total: chips.length, done: questions.length });
+      this.log(`Question ${chip.n} saved (${q.status}${q.images.solution.length || q.images.solutionShots.length ? ', with solution' : ''}).`, { phase: 'reading', total: chips.length, done: questions.length });
     }
 
     // Keep a copy of the captured data (stays on this computer). Used by "Re-detect subjects".
@@ -233,6 +304,7 @@ class Importer {
       importedAt: new Date().toISOString(),
       takenOn: new Date().toISOString().slice(0, 10),
       siteCounts: tabs,
+      solutionsLoaded: this.loadSolutions,
       notes: '',
       questions,
     };
@@ -268,6 +340,7 @@ class Importer {
     } else {
       this.store.saveTest(test);
     }
+    if (missingSolutions) this.log(`${missingSolutions} question(s) had no solution on the page.`);
     this.log(`Done! Imported ${questions.length} questions.`, { phase: 'done', id });
     return { id, count: questions.length };
   }

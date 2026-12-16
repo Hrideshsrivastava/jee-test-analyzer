@@ -95,12 +95,17 @@
     const nodes = [...region.querySelectorAll('[class*="option" i], [id*="option" i], [role="radio"], [role="checkbox"], li')];
     const leaf = nodes.filter((n) => !nodes.some((o) => o !== n && n.contains(o)));
     return leaf.slice(0, 10).map((n) => {
-      const cls = (typeof n.className === 'string' ? n.className : '') + ' ' + (n.parentElement?.className || '');
+      const clsOf = (e) => (e && typeof e.className === 'string' ? e.className : (e?.className?.baseVal || ''));
+      // The marked/correct state can sit on the option, its wrapper or an icon/badge inside it.
+      const cls = [n, n.parentElement, ...n.querySelectorAll('*')].slice(0, 30).map(clsOf).join(' ');
       const img = n.querySelector('img');
+      const aria = (k) => n.getAttribute(k) === 'true' || !!n.querySelector(`[${k}="true"]`);
+      const text = clean(n.innerText || n.textContent);
       return {
-        text: clean(n.innerText || n.textContent).slice(0, 300),
+        text: text.slice(0, 300),
         img: img ? abs(img.src) : null,
-        selected: /select|checked|marked|chosen|your/i.test(cls) || n.getAttribute('aria-checked') === 'true',
+        selected: /select|checked|marked|chosen|your|attempt/i.test(cls) || aria('aria-checked') || aria('aria-selected') || aria('aria-pressed')
+          || n.getAttribute('data-state') === 'checked' || /\b(your answer|you marked|marked by you|your choice)\b/i.test(text),
         correct: /(^|[^n])correct|right|success|green/i.test(cls) && !/incorrect/i.test(cls),
         wrong: /incorrect|wrong|error|danger|red/i.test(cls),
       };
@@ -141,8 +146,12 @@
     const solutionBlock = solHeading ? topChild(solHeading, root) : (sImgs[0] ? topChild(sImgs[0], root) : null);
     // Any image inside the solution area counts, whatever its alt text.
     if (solutionBlock) sImgs = [...new Set([...sImgs, ...[...solutionBlock.querySelectorAll('img')].filter((i) => !qImgSet.has(i) && !i.closest('button'))])];
-    // Make lazy images load now instead of waiting to be scrolled to.
-    [...qImgs, ...sImgs].forEach((i) => { if (i.loading === 'lazy') i.loading = 'eager'; });
+    // Make lazy images load now instead of waiting to be scrolled to (also data-src style lazy loaders).
+    [...qImgs, ...sImgs].forEach((i) => {
+      if (i.loading === 'lazy') i.loading = 'eager';
+      const ds = i.getAttribute('data-src') || i.getAttribute('data-lazy-src');
+      if (ds && (!i.getAttribute('src') || /^data:/.test(i.getAttribute('src')))) i.src = ds;
+    });
     const questionBlock = qImgs[0] ? topChild(qImgs[0], root) : (header ? header.nextElementSibling : null);
     const statusEl = root.querySelector('#solution-status-result');
     const statusBlock = statusEl ? topChild(statusEl, root) : null;
@@ -199,7 +208,40 @@
       answerText: clean(answerBlocks.map((b) => b.innerText).join('\n')).slice(0, 2000),
       imagesReady: qImgs.length > 0 && qImgs.every((i) => i.complete && i.naturalWidth > 0),
       hasSolutionSection: !!solutionBlock,
+      // Text/formula solutions (no image): there is real content beyond the heading and buttons.
+      solutionHasContent: !!(solutionBlock && solutionText.replace(/loading|please wait|video solution/gi, '').trim().length > 15),
       solutionReady: sImgs.length > 0 && sImgs.every((i) => i.complete && i.naturalWidth > 0),
+    };
+  }
+
+  function solutionBlockEl() {
+    const root = contentRoot();
+    if (!root) return null;
+    const solHeading = [...root.querySelectorAll('h1,h2,h3,h4')].find((h) => /^solution$/i.test(clean(h.textContent)));
+    if (solHeading) return topChild(solHeading, root);
+    const img = root.querySelector('img[alt^="Solution" i], img[alt*="solution" i]');
+    return img ? topChild(img, root) : null;
+  }
+
+  // One screen-high slice of the solution block, scrolled into view, for screenshots of
+  // solutions written as text/formulas. Returns { rect, more } or null.
+  function solutionSlice(i) {
+    const el = solutionBlockEl();
+    if (!el) return null;
+    el.scrollIntoView({ block: 'start' });
+    const vh = window.innerHeight;
+    // Scroll whatever container holds it so slice i is at the top.
+    let sc = el.parentElement;
+    while (sc && sc !== document.body && !(sc.scrollHeight > sc.clientHeight + 4 && /(auto|scroll)/.test(getComputedStyle(sc).overflowY))) sc = sc.parentElement;
+    const step = Math.max(200, Math.floor((sc && sc !== document.body ? sc.clientHeight : vh) * 0.9));
+    if (i > 0) { if (sc && sc !== document.body) sc.scrollTop += step * i; else window.scrollBy(0, step * i); }
+    const r = el.getBoundingClientRect();
+    const top = Math.max(0, r.top), bottom = Math.min(vh, r.bottom);
+    if (bottom - top < 20 || r.width < 20) return null;
+    const x = Math.max(0, Math.floor(r.left));
+    return {
+      rect: { x, y: Math.floor(top), width: Math.min(window.innerWidth - x, Math.ceil(r.width)), height: Math.ceil(bottom - top) },
+      more: r.bottom > vh + 4,
     };
   }
 
@@ -239,15 +281,32 @@
     };
   }
 
-  // Scroll the question panel (and page) to the bottom so lazily rendered solutions appear.
-  function revealSolution() {
+  // Bring the solution into view so lazily rendered solutions appear. Scrolling only the page or
+  // only one panel isn't enough when the solution sits in a nested scroll area: scroll every
+  // scrollable ancestor, then put the solution itself in view (lazy loaders watch the viewport).
+  let clickedFor = null;
+  function revealSolution(n) {
     const sec = document.querySelector('#questionDescriptionSection');
-    if (sec) sec.scrollTop = sec.scrollHeight;
+    const target = solutionBlockEl() || (sec && sec.lastElementChild) || null;
+    for (let el = target || sec; el && el !== document.documentElement; el = el.parentElement) {
+      if (el.scrollHeight > el.clientHeight + 4) el.scrollTop = el.scrollHeight;
+    }
     window.scrollTo(0, document.body.scrollHeight);
-    const solBtn = [...document.querySelectorAll('#questionDescriptionSection button')].find((b) => /^(show|view)\s+(text\s+)?solution$/i.test(clean(b.textContent)));
-    if (solBtn) solBtn.click();
+    if (target) target.scrollIntoView({ block: 'center' });
+    // A "View solution" / "Text solution" toggle: click it once per question (clicking again would close it).
+    if (clickedFor !== n) {
+      const solBtn = [...document.querySelectorAll('#questionDescriptionSection button, #questionDescriptionSection [role="tab"]')]
+        .find((b) => /^(show|view|see)?\s*(text\s+|written\s+)?solution$/i.test(clean(b.textContent)) && b.getAttribute('aria-pressed') !== 'true' && b.getAttribute('aria-selected') !== 'true');
+      if (solBtn) { solBtn.click(); clickedFor = n; }
+    }
     return true;
   }
 
-  window.__JTA__ = { chips, tabCounts, selectAllTab, goTo, read, blockRect, pageInfo, revealSolution };
+  function scrollTop() {
+    const sec = document.querySelector('#questionDescriptionSection');
+    if (sec) sec.scrollTop = 0;
+    window.scrollTo(0, 0);
+  }
+
+  window.__JTA__ = { chips, tabCounts, selectAllTab, goTo, read, blockRect, pageInfo, revealSolution, solutionSlice, scrollTop };
 })();

@@ -26,8 +26,12 @@ function apiData(origin) {
       subjectId: SUBJECT_IDS[q.subject],
       chapterId: chapterId(Math.ceil(q.n / 2)),
       questionImageIds: { en: { baseUrl: origin + '/img/', key: q.q + '.png' } },
-      solutionDescription: [{ imageIds: { en: { baseUrl: origin + '/img/', key: q.s + '.png' } } }],
+      // Q5's solution is written text (no image), like formula solutions on the real site.
+      solutionDescription: q.n === 5 ? [{ text: { en: 'Using conservation of energy, mgh = ½mv², so v = 10 m/s.' } }] : [{ imageIds: { en: { baseUrl: origin + '/img/', key: q.s + '.png' } } }],
       topicId: { _id: 'tp' + 'x9'.repeat(10) + i, name: 'Topic ' + q.n },
+      options: ['A', 'B', 'C', 'D'].map((l) => ({ _id: 'opt' + l + 'z7k2m9q4w8' + i })),
+      // Q6's page doesn't mark the chosen options in a readable way; the data does.
+      ...(q.n === 6 ? { markedSolutions: ['optAz7k2m9q4w8' + i, 'optCz7k2m9q4w8' + i] } : {}),
     })),
   };
 }
@@ -56,11 +60,11 @@ function chip(q, i) {
 }
 function render() {
   const i = cur - 1, q = QS[i], st = STATUSES[i], numeric = TYPES[i] === 'Numeric';
-  const qi = q.questionImageIds.en, si = q.solutionDescription[0].imageIds.en;
+  const qi = q.questionImageIds.en, si = (q.solutionDescription[0].imageIds || {}).en;
   const yours = st === 'Skipped' ? '~Skipped~' : (st === 'Correct' ? '13' : '7');
   const options = numeric
     ? '<div class="mx-5"><div><input id="solution-question-input-box" readonly type="text" disabled value="' + yours + '"><label><span>Your Answer</span></label></div></div>'
-    : '<div class="mx-5"><div class="optionsList">' + ['A','B','C','D'].map((l, k) => '<div class="optionItem' + (st !== 'Skipped' && k === (st === 'Correct' ? 1 : 2) ? ' selectedOption' : '') + (k === 1 ? ' correctOption' : '') + '">(' + l + ') option ' + l + '</div>').join('') + '</div></div>';
+    : '<div class="mx-5"><div class="optionsList">' + ['A','B','C','D'].map((l, k) => '<div class="optionItem' + (cur !== 6 && st !== 'Skipped' && k === (st === 'Correct' ? 1 : 2) ? ' selectedOption' : '') + (k === 1 ? ' correctOption' : '') + '">(' + l + ') option ' + l + '</div>').join('') + '</div></div>';
   document.getElementById('root').innerHTML =
     '<div class="h-screen"><div role="group" aria-label="Filter questions by status" class="grid grid-cols-5">' +
     ['all','correct','incorrect','skipped','review'].map(k => {
@@ -80,15 +84,28 @@ function render() {
         '<tr><td class="flex"><span>Time</span></td><td>' + (st === 'Skipped' ? '-' : '1m 2' + cur + 's') + '</td></tr></tbody></table>' +
         '<div><span id="solution-question-correct-answer-label">Correct Answer:&nbsp;<span>' + (numeric ? '13 ~ 13' : 'B') + '</span></span></div></div></div>' +
       options +
-      '<div class="sm:py-8 border-t"><div class="flex"><h3>Solution</h3><button><span>Video Solution</span></button></div>' +
+      // Q3: the solution is far below, in the scrolling panel, and only renders once scrolled into view.
+      (cur === 3 ? '<div style="height:1400px">Long options area</div>' : '') +
+      '<div class="sm:py-8 border-t"><div class="flex"><h3>Solution</h3>' + (cur === 7 ? '<button id="viewsol"><span>View Solution</span></button>' : '') + '<button><span>Video Solution</span></button></div>' +
         '<div id="solbody"><span>Loading solution…</span></div></div>' +
     '</div></div></div>';
   // Like the real site: the solution arrives later than the question and its image is lazy.
   const shown = cur;
-  setTimeout(() => {
-    const b = document.getElementById('solbody');
-    if (b && shown === cur) b.innerHTML = '<img loading="lazy" alt="Solution for question ' + cur + '" src="' + si.baseUrl + si.key + '"><span></span>';
-  }, 1200 + Math.random() * 800);
+  const solImg = () => '<img loading="lazy" alt="Solution for question ' + cur + '" src="' + si.baseUrl + si.key + '"><span></span>';
+  const fill = (html) => { const b = document.getElementById('solbody'); if (b && shown === cur) b.innerHTML = html; };
+  if (cur === 3) {
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); setTimeout(() => fill(solImg()), 600); } });
+    io.observe(document.getElementById('solbody'));
+  } else if (cur === 5) {
+    // A written solution with formulas, no image.
+    setTimeout(() => fill('<div style="font-size:18px;padding:8px;background:#fff"><p><span>Using conservation of energy, </span><span>mgh = ½mv²</span></p><p><span>so v = √(2gh) = √(2 × 10 × 5) = 10 m/s.</span></p></div>'), 1500);
+  } else if (cur === 7) {
+    document.getElementById('viewsol').onclick = () => setTimeout(() => fill(solImg()), 800);
+  } else if (cur === 9) {
+    // Never shown on the page (e.g. the panel needs something we can't do); only in the page data.
+  } else {
+    setTimeout(() => fill(solImg()), 1200 + Math.random() * 800);
+  }
   document.querySelectorAll('[id^="solutionItem-"] button').forEach(b => b.onclick = () => {
     const n = +b.parentElement.id.split('-')[1];
     document.getElementById('questionDescriptionSection').innerHTML = '<div class="mx-6">Loading…</div>';

@@ -29,6 +29,11 @@ const fmtTime = (sec) => {
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
   return h ? `${h}h ${m}m` : m ? `${m}m ${String(s).padStart(2, '0')}s` : `${s}s`;
 };
+const fmtClock = (sec) => {
+  const neg = sec < 0; sec = Math.abs(Math.round(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return (neg ? '-' : '') + (h ? `${h}:${String(m).padStart(2, '0')}` : `${m}`) + ':' + String(s).padStart(2, '0');
+};
 const fmtDate = (d) => { try { return new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }); } catch { return d || ''; } };
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
@@ -45,6 +50,7 @@ function counts(questions) {
     c[statusOf(q)] = (c[statusOf(q)] || 0) + 1;
     if (q.marks != null) { c.marks += q.marks; c.hasMarks = true; }
     if (q.timeSec != null) { c.time += q.timeSec; c.hasTime = true; }
+    if (q.analysis?.analysisSec) c.analysisTime = (c.analysisTime || 0) + q.analysis.analysisSec;
     if (isAnalysed(q)) c.analysed++;
   }
   c.attempted = c.correct + c.incorrect + c.partial;
@@ -181,6 +187,8 @@ async function viewImport() {
         <label class="field"><span>Link to the test's solutions page</span>
           <input id="url" type="url" placeholder="https://…" ${s.running ? 'disabled' : ''} value="${esc(s.url || '')}">
         </label>
+        <label class="row check" style="margin:2px 0 14px;gap:8px;align-items:flex-start"><input type="checkbox" id="withsol" ${localStorage.getItem('jta-import-solutions') === '0' ? '' : 'checked'} ${s.running ? 'disabled' : ''} style="width:auto;margin-top:3px">
+          <span><b>Load solutions</b> with the questions<br><span class="muted small">Slower: each question gets up to 15 seconds for its solution to load. Untick for a faster import; the Solution section then stays empty.</span></span></label>
         <div class="row">
           <button id="go" class="btn primary" ${s.running ? 'disabled' : ''}>Start import</button>
           ${s.running ? '<button id="show" class="btn">Show test window</button><button id="cancel" class="btn danger">Cancel</button>' : ''}
@@ -205,10 +213,12 @@ async function viewImport() {
   const start = async () => {
     const url = document.getElementById('url').value.trim();
     if (!url) return toast('Paste the test link first');
+    const solutions = document.getElementById('withsol').checked;
+    localStorage.setItem('jta-import-solutions', solutions ? '1' : '0');
     importState = { running: true, lines: [], done: 0, total: 0, resultId: null, error: null, url };
     render();
     try {
-      const r = await api.importer.start(url);
+      const r = await api.importer.start(url, { solutions });
       importState.resultId = r.id;
       toast(`Imported ${r.count} questions`);
       location.hash = `#/test/${r.id}`;
@@ -267,6 +277,7 @@ async function viewTest(id) {
       <div class="tile"><div class="label">Skipped</div><div class="value">${c.skipped}</div></div>
       <div class="tile"><div class="label">Accuracy</div><div class="value">${c.accuracy}%</div><div class="sub">of attempted</div></div>
       ${c.hasTime ? `<div class="tile"><div class="label">Time spent</div><div class="value">${fmtTime(c.time)}</div></div>` : ''}
+      ${c.analysisTime ? `<div class="tile"><div class="label">Analysis time</div><div class="value">${fmtTime(c.analysisTime)}</div><div class="sub">time you spent reviewing</div></div>` : ''}
       <div class="tile"><div class="label">Analysed</div><div class="value">${c.analysed}<span class="muted" style="font-size:15px"> / ${c.total}</span></div></div>
     </div>
 
@@ -503,8 +514,9 @@ async function viewQuestion(id, nStr) {
   const allChapters = new Set(); const allTopics = new Set(); const allTags = new Set(S.tags);
   t.questions.forEach((x) => { if (x.chapter) allChapters.add(x.chapter); if (x.topic) allTopics.add(x.topic); (x.analysis?.tags || []).forEach((g) => allTags.add(g)); });
   const st = statusOf(q);
-  // Solutions are no longer imported (it slowed imports down); only tests imported earlier have them.
-  const hasSol = !!(q.images.solution && q.images.solution.length);
+  const solImgs = [...(q.images.solution || []), ...(q.images.solutionShots || [])];
+  const hasSol = solImgs.length > 0;
+  const solSkipped = !hasSol && t.solutionsLoaded === false;
   const timed = t.questions.filter((x) => x.timeSec != null && x.timeSec > 0);
   const avgTime = timed.length ? Math.round(timed.reduce((a2, x) => a2 + x.timeSec, 0) / timed.length) : 0;
   const slow = avgTime && q.timeSec != null && q.timeSec > avgTime * 1.5;
@@ -517,10 +529,12 @@ async function viewQuestion(id, nStr) {
   $view.innerHTML = `
     <div class="qnav">
       <a class="btn ghost" href="#/test/${id}">← ${esc(t.name)}</a>
+      <span class="ttimer" id="ttimer" title="Total time you've spent analysing this test, across all its questions"><span class="muted small">Total on this test</span> <b class="num" id="ttimer-v">${fmtClock(t.questions.reduce((s2, x) => s2 + (x.analysis?.analysisSec || 0), 0))}</b></span>
       <span class="grow"></span>
       ${filterLabel ? `<span class="tag">Showing: ${esc(filterLabel)}</span>` : ''}
       <a class="btn sm top-nav ${prev ? '' : 'disabled'}" ${prev ? `href="#/test/${id}/q/${prev.n}"` : 'aria-disabled="true"'}>← Prev <span class="kbd">←</span></a>
       <span class="title">Q${q.n}</span><span class="muted small">${idx + 1} of ${list.length}</span>
+      <button class="qtimer" id="qtimer" title="Time you've spent analysing this question. It runs while the question is open and stops when you move to another one. Click to pause."><span class="ico">⏱</span> <b class="num" id="qtimer-v">${fmtClock(a.analysisSec || 0)}</b> <span class="muted small" id="qtimer-l">on this question</span></button>
       <a class="btn sm top-nav ${next ? '' : 'disabled'}" ${next ? `href="#/test/${id}/q/${next.n}"` : 'aria-disabled="true"'}>Next → <span class="kbd">→</span></a>
     </div>
     <div class="qpage">
@@ -537,16 +551,17 @@ async function viewQuestion(id, nStr) {
         </div>
         <div class="qimgs">${qImgs}</div>
         <div class="answers">
-          <div class="box mine ${st}"><span class="muted small">Your answer</span><b>${esc(q.yourAnswer || (st === 'skipped' ? 'Not answered' : '—'))}</b></div>
-          <div class="box"><span class="muted small">Correct answer</span><b>${esc(q.correctAnswer || '—')}</b></div>
+          ${answerBoxes(q, st)}
           <div class="box time ${slow ? 'slow' : ''}"><span class="muted small">Time spent</span><b>${q.timeSec != null ? fmtTime(q.timeSec) : esc(q.time || '—')}</b>${avgTime ? `<span class="muted small">${slow ? '⚠ ' : ''}Test average: ${fmtTime(avgTime)}</span>` : ''}</div>
+          ${optionRow(q)}
         </div>
         ${hasSol ? `<div class="solution ${showSolution ? '' : 'hidden'}" id="sol">
           <div class="row"><h2 class="grow">Solution</h2>${q.hasVideoSolution ? '<span class="tag">Video solution on site</span>' : ''}<button class="btn sm" id="togsol">${showSolution ? 'Hide' : 'Show'} solution <span class="kbd">S</span></button></div>
           <div class="sol-body" style="margin-top:12px">
-            ${q.images.solution.map((f) => `<img class="qimg" src="${imgUrl(id, f)}" alt="Solution ${q.n}">`).join('')}
+            ${solImgs.map((f) => `<img class="qimg" src="${imgUrl(id, f)}" alt="Solution ${q.n}">`).join('')}
           </div>
-        </div>` : ''}
+        </div>` : solSkipped ? `<div class="solution" id="sol"><div class="row"><h2 class="grow">Solution</h2></div>
+          <p class="muted small sol-empty" style="margin:6px 0 0">Solutions weren't loaded for this test. To add them, import the same link again with <b>Load solutions</b> ticked (your notes are kept).</p></div>` : ''}
       </div>
 
       <div class="card" id="attach-card">
@@ -776,9 +791,145 @@ async function viewQuestion(id, nStr) {
     else if (e.key === 'Escape') drawer.close(true);
   };
   document.addEventListener('keydown', onKey);
+  document.querySelector('.sol-body')?.addEventListener('click', (e) => {
+    const img = e.target.closest('img'); if (!img) return;
+    modal(`<img src="${img.getAttribute('src')}" alt="" style="max-width:100%;display:block;margin:0 auto;background:#fff;border-radius:8px"><div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" data-close>Close</button></div>`,
+      (m, close) => { m.classList.add('wide'); m.querySelector('[data-close]').addEventListener('click', close); });
+  });
   const drawer = mountQuestionDrawer(id, navF);
+  const qtimer = mountQuestionTimer(id, n, a, t.questions.filter((x) => x.n !== n).reduce((s2, x) => s2 + (x.analysis?.analysisSec || 0), 0));
   window.scrollTo(0, drawerState.keepScroll ?? 0); drawerState.keepScroll = null;
-  return () => { drawer.cleanup(); document.removeEventListener('keydown', onKey); document.removeEventListener('paste', onPaste); document.removeEventListener('focusin', onFocusIn); flush(); };
+  return () => { qtimer.stop(); drawer.cleanup(); document.removeEventListener('keydown', onKey); document.removeEventListener('paste', onPaste); document.removeEventListener('focusin', onFocusIn); flush(); };
+}
+
+// Your answer vs the correct one. For option questions, the options as letters with the one you
+// marked and the right one highlighted, so a wrong pick stands out.
+const answerLetters = (v) => (v && /^\s*[A-J](\s*[,&/ ]\s*[A-J])*\s*$/i.test(v) ? v.toUpperCase().match(/[A-J]/g) : null);
+function answerBoxes(q, st) {
+  const wrong = st === 'incorrect' || st === 'partial';
+  const verdict = !q.yourAnswer ? '' : st === 'correct' ? '<span class="verdict ok">✓ Right</span>'
+    : st === 'incorrect' ? '<span class="verdict bad">✗ Wrong</span>' : st === 'partial' ? '<span class="verdict part">Partly right</span>' : '';
+  return `<div class="box mine ${st} ${wrong && q.yourAnswer ? 'wrongpick' : ''}"><span class="muted small">You marked</span><b>${esc(q.yourAnswer || (st === 'skipped' ? 'Not answered' : '—'))}</b>${verdict}</div>
+          <div class="box right"><span class="muted small">Correct answer</span><b>${esc(q.correctAnswer || '—')}</b></div>`;
+}
+function optionRow(q) {
+  const mine = answerLetters(q.yourAnswer), right = answerLetters(q.correctAnswer);
+  let opts = '';
+  if ((mine || right) && (right || /correct|single|multiple|mcq|option/i.test(q.type || ''))) {
+    const count = Math.max(4, ...[...(mine || []), ...(right || [])].map((l) => l.charCodeAt(0) - 64));
+    opts = `<div class="optrow" aria-label="Options">${Array.from({ length: Math.min(count, 10) }, (_, i) => {
+      const l = String.fromCharCode(65 + i), isRight = right?.includes(l), isMine = mine?.includes(l);
+      const cls = [isRight && 'right', isMine && 'marked', isMine && !isRight && 'wrong'].filter(Boolean).join(' ');
+      const tip = isMine && isRight ? 'You marked this. Correct.' : isMine ? 'You marked this. Wrong.' : isRight ? 'Correct answer' : '';
+      return `<span class="opt ${cls}" title="${tip}">${l}${isMine && !isRight ? ' ✗' : isRight ? ' ✓' : ''}${isMine ? '<small>you</small>' : ''}</span>`;
+    }).join('')}</div>`;
+  }
+  return opts;
+}
+
+// ---------------------------------------------------------------- analysis timers
+// Global: a countdown for the whole analysis session (e.g. 2 or 3 hours), shown in the top bar on
+// every page. Per question: counts the time spent on the open question while you analyse it; it
+// stops when you move to another question (or close the window / pause the countdown), and that
+// question's own count starts. Saved on the question as analysis.analysisSec.
+const analysisTimer = (() => {
+  const KEY = 'jta-analysis-timer';
+  let st = null; try { st = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch {}
+  const listeners = new Set();
+  const save = () => { st ? localStorage.setItem(KEY, JSON.stringify(st)) : localStorage.removeItem(KEY); listeners.forEach((f) => f()); render(); };
+  const left = () => (!st ? null : st.endAt ? (st.endAt - Date.now()) / 1000 : st.remaining);
+  const api_ = {
+    active: () => !!st,
+    running: () => !!(st && st.endAt),
+    left,
+    start(sec) { st = { duration: sec, endAt: Date.now() + sec * 1000, remaining: null, alerted: false }; save(); },
+    pause() { if (st?.endAt) { st.remaining = left(); st.endAt = null; save(); } },
+    resume() { if (st && !st.endAt) { st.endAt = Date.now() + st.remaining * 1000; st.remaining = null; save(); } },
+    stop() { st = null; save(); },
+    onChange(f) { listeners.add(f); return () => listeners.delete(f); },
+  };
+  const el = document.getElementById('atimer');
+  function render() {
+    if (!el) return;
+    if (!st) {
+      el.className = 'atimer';
+      el.innerHTML = `<button class="btn sm ghost" id="at-set" title="Set a time limit for your analysis, e.g. 2 or 3 hours">⏱ Analysis timer</button>`;
+      return;
+    }
+    el.innerHTML = `<span class="at-clock num" id="at-clock"></span>
+      <button class="btn sm ghost" id="at-pp" title="${st.endAt ? 'Pause' : 'Resume'} the analysis timer">${st.endAt ? 'Pause' : 'Resume'}</button>
+      <button class="btn sm ghost" id="at-stop" title="Stop and clear the analysis timer">✕</button>`;
+    tick();
+  }
+  function tick() {
+    if (!st || !el) return;
+    const s = left();
+    const c = el.querySelector('#at-clock');
+    el.className = 'atimer on' + (s <= 0 ? ' over' : s <= 600 ? ' warn' : '') + (st.endAt ? '' : ' paused');
+    if (c) c.textContent = s <= 0 ? `Time's up +${fmtClock(-s)}` : `${fmtClock(s)} left${st.endAt ? '' : ' · paused'}`;
+    if (s <= 0 && !st.alerted) { st.alerted = true; localStorage.setItem(KEY, JSON.stringify(st)); toast(`Analysis time is up (${fmtTime(st.duration)}).`); }
+  }
+  el?.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.id === 'at-pp') st?.endAt ? api_.pause() : api_.resume();
+    else if (b.id === 'at-stop') { if (confirm('Stop the analysis timer?')) api_.stop(); }
+    else if (b.id === 'at-set') setTimerModal();
+  });
+  function setTimerModal() {
+    modal(`<h2>Analysis timer</h2>
+      <p class="muted" style="margin-top:0">How long do you want to give yourself to analyse this test? The countdown stays in the top bar, and each question also keeps its own time.</p>
+      <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:14px">${[[30, '30 min'], [60, '1 hour'], [90, '1½ hours'], [120, '2 hours'], [180, '3 hours']].map(([m, l]) => `<button class="btn" data-min="${m}">${l}</button>`).join('')}</div>
+      <div class="row" style="gap:8px;align-items:end">
+        <label class="field" style="margin:0"><span>Hours</span><input id="at-h" type="number" min="0" max="12" value="2" style="width:90px"></label>
+        <label class="field" style="margin:0"><span>Minutes</span><input id="at-m" type="number" min="0" max="59" value="0" style="width:90px"></label>
+        <span class="grow"></span><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="at-go">Start</button>
+      </div>`, (m, close) => {
+      m.querySelectorAll('[data-min]').forEach((b) => b.addEventListener('click', () => { api_.start(+b.dataset.min * 60); close(); }));
+      m.querySelector('[data-close]').addEventListener('click', close);
+      m.querySelector('#at-go').addEventListener('click', () => {
+        const sec = (Math.max(0, +m.querySelector('#at-h').value || 0) * 60 + Math.max(0, +m.querySelector('#at-m').value || 0)) * 60;
+        if (!sec) return toast('Set at least one minute');
+        api_.start(sec); close();
+      });
+    });
+  }
+  api_.openSetup = setTimerModal;
+  setInterval(tick, 1000);
+  render();
+  return api_;
+})();
+
+function mountQuestionTimer(testId, n, a, othersSec = 0) {
+  let total = a.analysisSec || 0, paused = false, last = performance.now(), unsaved = 0, stopped = false;
+  const btn = document.getElementById('qtimer'), v = document.getElementById('qtimer-v'), lab = document.getElementById('qtimer-l');
+  const tv = document.getElementById('ttimer-v');
+  // Runs while this question is open, the window is visible, and the analysis countdown isn't paused.
+  const running = () => !stopped && !paused && document.visibilityState === 'visible' && !(analysisTimer.active() && !analysisTimer.running());
+  const persist = () => {
+    if (!unsaved) return;
+    unsaved = 0; a.analysisSec = Math.round(total);
+    api.tests.updateQuestion(testId, n, { analysis: { analysisSec: a.analysisSec } }).catch(() => {});
+  };
+  const step = () => {
+    const now = performance.now(), dt = (now - last) / 1000; last = now;
+    if (running() && dt < 5) { total += dt; unsaved += dt; }
+    if (unsaved >= 5) persist();
+    const on = running();
+    if (v) v.textContent = fmtClock(Math.floor(total));
+    if (tv) tv.textContent = fmtClock(Math.floor(othersSec + total));
+    if (btn) { btn.classList.toggle('paused', !on); btn.title = on ? 'Time you\'ve spent analysing this question. Click to pause.' : 'Paused. Click to resume.'; }
+    if (lab) lab.textContent = on ? 'on this question' : (analysisTimer.active() && !analysisTimer.running() ? 'paused with the analysis timer' : 'paused');
+  };
+  btn?.addEventListener('click', () => { step(); paused = !paused; step(); });
+  const iv = setInterval(step, 1000);
+  const onVis = () => step();
+  document.addEventListener('visibilitychange', onVis);
+  const off = analysisTimer.onChange(() => step());
+  step();
+  return {
+    total: () => total,
+    stop() { if (stopped) return; step(); stopped = true; clearInterval(iv); document.removeEventListener('visibilitychange', onVis); off(); persist(); },
+  };
 }
 
 // ---------------------------------------------------------------- question drawer
