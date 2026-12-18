@@ -246,6 +246,9 @@ table.data tr.click:hover td { background: var(--surface-2); }
 details.site summary { cursor: pointer; color: var(--text-2); font-size: 13px; margin: 6px 0; }
 .solution { margin-top: 18px; border-top: 1px solid var(--border); padding-top: 16px; }
 .solution.hidden .sol-body { display: none; }
+.sol-body { margin-top: 12px; }
+.sol-foot { display: flex; justify-content: flex-end; margin-top: 10px; }
+.solution.hidden .sol-foot { margin-top: 6px; }
 .side { position: sticky; top: 76px; max-height: calc(100vh - 96px); overflow: auto; }
 .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; flex-wrap: wrap; }
 .seg button { border: none; background: var(--surface); padding: 6px 11px; font: inherit; font-size: 13px; color: var(--text-2); cursor: pointer; border-right: 1px solid var(--border); }
@@ -337,7 +340,9 @@ table.data tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); font
   .qcols .answers .box.time .muted { display: inline; margin: 0; }
   .qcols .optrow .opt { padding: 2px 10px; }
   .qcols .optrow .opt small { display: inline; margin-left: 4px; }
-  .qcols .solution { margin-top: 10px; padding-top: 10px; overflow: auto; flex-shrink: 0; max-height: 40%; }
+  .qcols .solution { margin-top: 10px; padding-top: 10px; flex-shrink: 0; max-height: 40%; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .qcols .sol-body { flex: 1; min-height: 0; overflow: auto; margin-top: 8px; }
+  .qcols .sol-foot { flex-shrink: 0; margin-top: 8px; }
 
   .qcols .att-hint { display: none; }
   #attach-card > .row { margin-bottom: 10px !important; }

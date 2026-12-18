@@ -275,6 +275,21 @@ module.exports = async function e2e({ importer, store, getWin }) {
       const o = await js(`({ wrong: [...document.querySelectorAll('.optrow .opt.wrong')].map(e => e.textContent), right: [...document.querySelectorAll('.optrow .opt.right')].map(e => e.textContent), mine: document.querySelector('.answers .box.mine b').textContent })`);
       assert.deepStrictEqual(o, { wrong: ['A ✗you', 'C ✗you'], right: ['B ✓'], mine: 'A, C' }, 'marked and correct options highlighted');
       fs.writeFileSync(path.join(out, 'question-marked-answer.png'), (await win.webContents.capturePage()).toPNG());
+      // Hide/Show solution sits below the solution, outside the part that scrolls.
+      const sl = await js(`(() => { const b = document.querySelector('#sol .sol-body'), f = document.querySelector('#sol .sol-foot'); return { foot: !!f && f.contains(document.getElementById('togsol')), after: !!(b && f && (b.compareDocumentPosition(f) & Node.DOCUMENT_POSITION_FOLLOWING)), inBody: !!b?.contains(document.getElementById('togsol')) }; })()`);
+      assert.deepStrictEqual(sl, { foot: true, after: true, inBody: false }, 'solution button below the solution panel');
+      // A correctly answered question shows no wrong option, even when the marked answer was read
+      // in another form than the correct one ("2" vs "(B)").
+      const cq = store.getTest(t.id).questions.find((x) => x.status === 'correct' && !/numer|integer/i.test(x.type || ''));
+      if (cq) {
+        await js(`location.hash = '#/test/${t.id}/q/${cq.n}'`); await sleep(800);
+        assert.strictEqual(await js(`document.querySelectorAll('.optrow .opt.wrong').length`), 0, 'correct question: no wrong option');
+        assert.strictEqual(await js(`document.querySelector('.answers .box.mine').classList.contains('wrongpick')`), false, 'correct question: answer not highlighted as wrong');
+        fs.writeFileSync(path.join(out, 'question-correct-answer.png'), (await win.webContents.capturePage()).toPNG());
+      }
+      const mixed = await js(`(() => { const d = document.createElement('div'); d.innerHTML = optionRow({ yourAnswer: '2', correctAnswer: '(B)', type: 'Single Correct' }, 'correct'); return { wrong: d.querySelectorAll('.opt.wrong').length, right: [...d.querySelectorAll('.opt.right.marked')].map(e => e.textContent) }; })()`);
+      assert.deepStrictEqual(mixed, { wrong: 0, right: ['B ✓you'] }, 'correct status: marked option shown as right');
+      await js(`location.hash = '#/test/${t.id}/q/6'`); await sleep(800);
       await js(`location.hash = '#/test/${t.id}/q/5'`); await sleep(800);
       assert.ok(await js(`document.querySelectorAll('#sol .sol-body img').length >= 1`), 'text solution screenshot shown');
       fs.writeFileSync(path.join(out, 'question-text-solution.png'), (await win.webContents.capturePage()).toPNG());

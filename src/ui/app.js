@@ -553,13 +553,14 @@ async function viewQuestion(id, nStr) {
         <div class="answers">
           ${answerBoxes(q, st)}
           <div class="box time ${slow ? 'slow' : ''}"><span class="muted small">Time spent</span><b>${q.timeSec != null ? fmtTime(q.timeSec) : esc(q.time || '—')}</b>${avgTime ? `<span class="muted small">${slow ? '⚠ ' : ''}Test average: ${fmtTime(avgTime)}</span>` : ''}</div>
-          ${optionRow(q)}
+          ${optionRow(q, st)}
         </div>
         ${hasSol ? `<div class="solution ${showSolution ? '' : 'hidden'}" id="sol">
-          <div class="row"><h2 class="grow">Solution</h2>${q.hasVideoSolution ? '<span class="tag">Video solution on site</span>' : ''}<button class="btn sm" id="togsol">${showSolution ? 'Hide' : 'Show'} solution <span class="kbd">S</span></button></div>
-          <div class="sol-body" style="margin-top:12px">
+          <div class="row"><h2 class="grow">Solution</h2>${q.hasVideoSolution ? '<span class="tag">Video solution on site</span>' : ''}</div>
+          <div class="sol-body">
             ${solImgs.map((f) => `<img class="qimg" src="${imgUrl(id, f)}" alt="Solution ${q.n}">`).join('')}
           </div>
+          <div class="sol-foot"><button class="btn sm" id="togsol">${showSolution ? 'Hide' : 'Show'} solution <span class="kbd">S</span></button></div>
         </div>` : solSkipped ? `<div class="solution" id="sol"><div class="row"><h2 class="grow">Solution</h2></div>
           <p class="muted small sol-empty" style="margin:6px 0 0">Solutions weren't loaded for this test. To add them, import the same link again with <b>Load solutions</b> ticked (your notes are kept).</p></div>` : ''}
       </div>
@@ -804,16 +805,28 @@ async function viewQuestion(id, nStr) {
 
 // Your answer vs the correct one. For option questions, the options as letters with the one you
 // marked and the right one highlighted, so a wrong pick stands out.
-const answerLetters = (v) => (v && /^\s*[A-J](\s*[,&/ ]\s*[A-J])*\s*$/i.test(v) ? v.toUpperCase().match(/[A-J]/g) : null);
+// Accepts "B", "A, C", "(B)", "Option B", "B." as option letters.
+const answerLetters = (v) => {
+  const t = v ? String(v).replace(/\boptions?\b|[().]/gi, ' ') : '';
+  return /^\s*[A-J](\s*(?:[,&/ ]|and)\s*[A-J])*\s*$/i.test(t) ? t.toUpperCase().match(/\b[A-J]\b/g) : null;
+};
+// Marked as correct (by the site or by the student): what they marked is the right answer, even if
+// the marked or correct answer was read in a different form, so nothing shows as wrong.
+function answerLettersFor(q, st) {
+  let mine = answerLetters(q.yourAnswer), right = answerLetters(q.correctAnswer);
+  if (st === 'correct') { if (right) mine = right; else if (mine) right = mine; }
+  return { mine, right };
+}
 function answerBoxes(q, st) {
+  const shownMine = st === 'correct' && answerLetters(q.correctAnswer) && q.yourAnswer ? q.correctAnswer : q.yourAnswer;
   const wrong = st === 'incorrect' || st === 'partial';
   const verdict = !q.yourAnswer ? '' : st === 'correct' ? '<span class="verdict ok">✓ Right</span>'
     : st === 'incorrect' ? '<span class="verdict bad">✗ Wrong</span>' : st === 'partial' ? '<span class="verdict part">Partly right</span>' : '';
-  return `<div class="box mine ${st} ${wrong && q.yourAnswer ? 'wrongpick' : ''}"><span class="muted small">You marked</span><b>${esc(q.yourAnswer || (st === 'skipped' ? 'Not answered' : '—'))}</b>${verdict}</div>
+  return `<div class="box mine ${st} ${wrong && q.yourAnswer ? 'wrongpick' : ''}"><span class="muted small">You marked</span><b>${esc(shownMine || (st === 'skipped' ? 'Not answered' : '—'))}</b>${verdict}</div>
           <div class="box right"><span class="muted small">Correct answer</span><b>${esc(q.correctAnswer || '—')}</b></div>`;
 }
-function optionRow(q) {
-  const mine = answerLetters(q.yourAnswer), right = answerLetters(q.correctAnswer);
+function optionRow(q, st) {
+  const { mine, right } = answerLettersFor(q, st);
   let opts = '';
   if ((mine || right) && (right || /correct|single|multiple|mcq|option/i.test(q.type || ''))) {
     const count = Math.max(4, ...[...(mine || []), ...(right || [])].map((l) => l.charCodeAt(0) - 64));
