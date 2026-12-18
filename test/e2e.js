@@ -175,12 +175,13 @@ module.exports = async function e2e({ importer, store, getWin }) {
     fs.writeFileSync(path.join(out, 'question-attachments.png'), (await win.webContents.capturePage()).toPNG());
     // Wide windows show the question and the student's own images side by side, with the analysis panel
     // below, all on one screen without scrolling; narrower windows keep the stacked layout with a sidebar.
+    await win.webContents.executeJavaScript(`localStorage.removeItem('jta-panel-layout'); route()`); await sleep(600);
     for (const [w, h, side] of [[1920, 1080, true], [1440, 900, true], [1366, 680, true], [1100, 800, false]]) {
       win.setContentSize(w, h); await sleep(600);
       await win.webContents.executeJavaScript(`window.scrollTo(0, 0)`); await sleep(200);
       const L = await win.webContents.executeJavaScript(`(() => {
         const r = (s) => document.querySelector(s).getBoundingClientRect();
-        return { cols: getComputedStyle(document.querySelector('.qcols')).gridTemplateColumns.split(' ').length,
+        return { cols: new Set([...document.querySelectorAll('.qcols > .panel')].filter((p) => p.offsetParent).map((p) => Math.round(p.getBoundingClientRect().left))).size,
           sameRow: Math.abs(r('#attach-card').top - r('.qcols > .card').top) < 2,
           below: r('.side').top >= r('#attach-card').bottom - 1,
           fits: document.documentElement.scrollHeight <= innerHeight + 1 && r('.side').bottom <= innerHeight + 1,
@@ -296,6 +297,77 @@ module.exports = async function e2e({ importer, store, getWin }) {
       fs.writeFileSync(path.join(out, 'question-text-solution.png'), (await win.webContents.capturePage()).toPNG());
       await js(`document.getElementById('togsol').click()`); await sleep(200);
       console.log('✓ marked answer and solution checks passed');
+    }
+
+    // Movable panels: drag by the title bar to snap to an edge or swap with another panel, drag a shared
+    // border to resize both sides, and the arrangement stays for the next question.
+    {
+      const js = (c) => win.webContents.executeJavaScript(c);
+      win.setContentSize(1440, 900); await sleep(400);
+      await js(`localStorage.removeItem('jta-panel-layout'); location.hash = '#/test/${t.id}/q/3'`); await sleep(800);
+      const rects = () => js(`(() => { const o = {}; for (const p of document.querySelectorAll('.qcols > .panel')) { const r = p.getBoundingClientRect(); o[p.dataset.panel] = { l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom), w: Math.round(r.width), h: Math.round(r.height) }; } const c = document.querySelector('.qcols').getBoundingClientRect(); o.box = { l: Math.round(c.left), t: Math.round(c.top), r: Math.round(c.right), b: Math.round(c.bottom), w: Math.round(c.width), h: Math.round(c.height) }; return o; })()`);
+      const headAt = (k) => js(`(() => { const r = document.querySelector('[data-panel="${k}"] .panel-head .grip').getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`);
+      const mouse = (type, x, y) => win.webContents.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 });
+      const drag = async ([x0, y0], [x1, y1]) => {
+        mouse('mouseMove', x0, y0); mouse('mouseDown', x0, y0); await sleep(50);
+        for (let i = 1; i <= 8; i++) { mouse('mouseMove', Math.round(x0 + (x1 - x0) * i / 8), Math.round(y0 + (y1 - y0) * i / 8)); await sleep(30); }
+        await sleep(80); mouse('mouseUp', x1, y1); await sleep(300);
+      };
+      const near = (a, b, d = 3) => Math.abs(a - b) <= d;
+      const noOverlap = (R) => { const k = ['question', 'solution', 'images']; for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) { const a = R[k[i]], b = R[k[j]]; if (Math.min(a.r, b.r) - Math.max(a.l, b.l) > 2 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 2) return false; } return true; };
+      let R = await rects();
+      assert.ok(near(R.question.l, R.box.l) && near(R.images.r, R.box.r) && near(R.question.t, R.images.t) && R.solution.t > R.question.b && near(R.solution.l, R.question.l), 'default layout: question + solution left, images right ' + JSON.stringify(R));
+
+      // Snap my images to the left half: the question and solution fit into the right half.
+      await drag(await headAt('images'), [R.box.l + 10, R.box.t + R.box.h / 2]);
+      R = await rects();
+      assert.ok(near(R.images.l, R.box.l) && near(R.images.t, R.box.t) && near(R.images.b, R.box.b) && near(R.images.w, R.box.w / 2, 10), 'images snapped to left half ' + JSON.stringify(R));
+      assert.ok(R.question.l > R.images.r && R.solution.l > R.images.r && noOverlap(R), 'other panels fill the right half ' + JSON.stringify(R));
+      fs.writeFileSync(path.join(out, 'panels-snapped.png'), (await win.webContents.capturePage()).toPNG());
+
+      // Drop the solution on my images: they swap places.
+      const before = R;
+      await drag(await headAt('solution'), [R.images.l + R.images.w / 2, R.images.t + R.images.h / 2]);
+      R = await rects();
+      assert.ok(near(R.solution.l, before.images.l) && near(R.solution.w, before.images.w) && near(R.images.l, before.solution.l) && near(R.images.t, before.solution.t), 'solution and images swapped ' + JSON.stringify(R));
+
+      // Drag the border between the left panel and the right ones: both sides resize together.
+      const bx = R.solution.r + 3, by = R.solution.t + R.solution.h / 2;
+      await drag([bx, by], [bx - 160, by]);
+      const R2 = await rects();
+      const right = R.question.l < R.images.l ? 'question' : 'images'; // the right-half panel that touches the border
+      assert.ok(R2.solution.w < R.solution.w - 120 && R2[right].l < R[right].l - 120 && near(R2[right].r, R[right].r) && noOverlap(R2), 'shared border resizes both sides ' + JSON.stringify(R2));
+      R = R2;
+
+      // The next question keeps the same arrangement, and so does a restart (it is saved).
+      await js(`location.hash = '#/test/${t.id}/q/4'`); await sleep(800);
+      const R3 = await rects();
+      for (const k of ['question', 'solution', 'images']) assert.ok(near(R3[k].l, R[k].l) && near(R3[k].t, R[k].t) && near(R3[k].w, R[k].w) && near(R3[k].h, R[k].h), `layout kept on next question (${k})`);
+      assert.ok(await js(`!!JSON.parse(localStorage.getItem('jta-panel-layout')).rects.solution`), 'layout saved');
+      fs.writeFileSync(path.join(out, 'panels-next-question.png'), (await win.webContents.capturePage()).toPNG());
+
+      // Double-click a title bar fills the space; again puts it back.
+      const [hx, hy] = await headAt('question');
+      mouse('mouseDown', hx + 30, hy); mouse('mouseUp', hx + 30, hy); await sleep(30);
+      win.webContents.sendInputEvent({ type: 'mouseDown', x: hx + 30, y: hy, button: 'left', clickCount: 2 }); win.webContents.sendInputEvent({ type: 'mouseUp', x: hx + 30, y: hy, button: 'left', clickCount: 2 }); await sleep(300);
+      let R4 = await rects();
+      assert.ok(near(R4.question.w, R4.box.w) && near(R4.question.h, R4.box.h), 'double-click fills the space ' + JSON.stringify(R4.question));
+      await js(`document.querySelector('[data-panel="question"] .pmax').click()`); await sleep(300);
+      R4 = await rects();
+      assert.ok(near(R4.question.w, R3.question.w) && near(R4.question.l, R3.question.l), 'second click restores it');
+
+      // Layout menu: ready-made arrangements.
+      await js(`document.getElementById('layout-btn').click()`); await sleep(300);
+      assert.strictEqual(await js(`document.querySelectorAll('.layout-menu [data-preset]').length`), 4, 'layout menu lists arrangements');
+      fs.writeFileSync(path.join(out, 'panels-layout-menu.png'), (await win.webContents.capturePage()).toPNG());
+      await js(`document.querySelector('.layout-menu [data-preset="columns"]').click()`); await sleep(300);
+      R = await rects();
+      assert.ok(R.question.r < R.solution.l && R.solution.r < R.images.l && near(R.question.h, R.box.h), 'three columns ' + JSON.stringify(R));
+      fs.writeFileSync(path.join(out, 'panels-columns.png'), (await win.webContents.capturePage()).toPNG());
+      await js(`document.getElementById('layout-btn').click()`); await sleep(200);
+      await js(`document.querySelector('.layout-menu [data-preset="default"]').click()`); await sleep(300);
+      win.setContentSize(1360, 880); await sleep(400);
+      console.log('✓ movable panels: snap, swap, shared-border resize, kept across questions, layout menu');
     }
 
     // Timers: a global analysis countdown in the top bar, and a per-question timer that stops when

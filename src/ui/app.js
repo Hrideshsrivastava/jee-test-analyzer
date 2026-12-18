@@ -531,6 +531,7 @@ async function viewQuestion(id, nStr) {
       <a class="btn ghost" href="#/test/${id}">← ${esc(t.name)}</a>
       <span class="ttimer" id="ttimer" title="Total time you've spent analysing this test, across all its questions"><span class="muted small">Total on this test</span> <b class="num" id="ttimer-v">${fmtClock(t.questions.reduce((s2, x) => s2 + (x.analysis?.analysisSec || 0), 0))}</b></span>
       <span class="grow"></span>
+      <button class="btn sm ghost layout-btn" id="layout-btn" title="Arrange the question, solution and image panels">▦ Layout</button>
       ${filterLabel ? `<span class="tag">Showing: ${esc(filterLabel)}</span>` : ''}
       <a class="btn sm top-nav ${prev ? '' : 'disabled'}" ${prev ? `href="#/test/${id}/q/${prev.n}"` : 'aria-disabled="true"'}>← Prev <span class="kbd">←</span></a>
       <span class="title">Q${q.n}</span><span class="muted small">${idx + 1} of ${list.length}</span>
@@ -538,37 +539,46 @@ async function viewQuestion(id, nStr) {
       <a class="btn sm top-nav ${next ? '' : 'disabled'}" ${next ? `href="#/test/${id}/q/${next.n}"` : 'aria-disabled="true"'}>Next → <span class="kbd">→</span></a>
     </div>
     <div class="qpage">
-      <div class="qcols">
-      <div class="card">
-        <div class="qmeta">
-          <span class="status ${st}">${STATUS[st].label}</span>
-          ${q.subject ? `<span class="tag">${esc(q.subject)}</span>` : ''}
-          ${q.type ? `<span class="tag">${esc(q.type)}</span>` : ''}
-          ${q.chapter ? `<span class="tag">${esc(q.chapter)}</span>` : ''}
-          ${q.topic ? `<span class="tag">${esc(q.topic)}</span>` : ''}
-          ${q.marks != null ? `<span class="tag">Marks: ${q.marks > 0 ? '+' : ''}${q.marks}</span>` : ''}
-          ${q.bookmarked ? '<span class="tag">Bookmarked on site</span>' : ''}
+      <div class="qcols" id="qpanels">
+      <div class="card panel" data-panel="question">
+        <div class="panel-head">
+          <span class="grip" title="Drag to move">⠿</span>
+          <div class="qmeta grow">
+            <span class="status ${st}">${STATUS[st].label}</span>
+            ${q.subject ? `<span class="tag">${esc(q.subject)}</span>` : ''}
+            ${q.type ? `<span class="tag">${esc(q.type)}</span>` : ''}
+            ${q.chapter ? `<span class="tag">${esc(q.chapter)}</span>` : ''}
+            ${q.topic ? `<span class="tag">${esc(q.topic)}</span>` : ''}
+            ${q.marks != null ? `<span class="tag">Marks: ${q.marks > 0 ? '+' : ''}${q.marks}</span>` : ''}
+            ${q.bookmarked ? '<span class="tag">Bookmarked on site</span>' : ''}
+          </div>
+          <button class="pmax" title="Fill the space (double-click the title bar)">⛶</button>
         </div>
         <div class="qimgs">${qImgs}</div>
         <div class="answers">
           ${answerBoxes(q, st)}
           <div class="box time ${slow ? 'slow' : ''}"><span class="muted small">Time spent</span><b>${q.timeSec != null ? fmtTime(q.timeSec) : esc(q.time || '—')}</b>${avgTime ? `<span class="muted small">${slow ? '⚠ ' : ''}Test average: ${fmtTime(avgTime)}</span>` : ''}</div>
         </div>
-        ${hasSol ? `<div class="solution ${showSolution ? '' : 'hidden'}" id="sol">
-          <div class="row"><h2 class="grow">Solution</h2>${q.hasVideoSolution ? '<span class="tag">Video solution on site</span>' : ''}</div>
-          <div class="sol-body">
-            ${solImgs.map((f) => `<img class="qimg" src="${imgUrl(id, f)}" alt="Solution ${q.n}">`).join('')}
-          </div>
-          <div class="sol-foot"><button class="btn sm" id="togsol">${showSolution ? 'Hide' : 'Show'} solution <span class="kbd">S</span></button></div>
-        </div>` : solSkipped ? `<div class="solution" id="sol"><div class="row"><h2 class="grow">Solution</h2></div>
-          <p class="muted small sol-empty" style="margin:6px 0 0">Solutions weren't loaded for this test. To add them, import the same link again with <b>Load solutions</b> ticked (your notes are kept).</p></div>` : ''}
       </div>
 
-      <div class="card" id="attach-card">
-        <div class="row" style="margin-bottom:6px">
+      <div class="card panel solution ${hasSol ? (showSolution ? '' : 'hidden') : solSkipped ? 'nosol' : 'nosol nosaved'}" id="sol" data-panel="solution">
+        <div class="panel-head row"><span class="grip" title="Drag to move">⠿</span><h2 class="grow">Solution</h2>${q.hasVideoSolution ? '<span class="tag">Video solution on site</span>' : ''}<button class="pmax" title="Fill the space (double-click the title bar)">⛶</button></div>
+        ${hasSol ? `<div class="sol-body">
+            ${solImgs.map((f) => `<img class="qimg" src="${imgUrl(id, f)}" alt="Solution ${q.n}">`).join('')}
+          </div>
+          <div class="sol-cover muted small"><span>Solution hidden. Try the question again first, then press <span class="kbd">S</span> or <b>Show solution</b>.</span></div>
+          <div class="sol-foot"><button class="btn sm" id="togsol">${showSolution ? 'Hide' : 'Show'} solution <span class="kbd">S</span></button></div>`
+        : solSkipped ? `<p class="muted small sol-empty" style="margin:6px 0 0">Solutions weren't loaded for this test. To add them, import the same link again with <b>Load solutions</b> ticked (your notes are kept).</p>`
+        : '<p class="muted small sol-empty" style="margin:6px 0 0">No solution was saved for this question.</p>'}
+      </div>
+
+      <div class="card panel" id="attach-card" data-panel="images">
+        <div class="panel-head row" style="margin-bottom:6px">
+          <span class="grip" title="Drag to move">⠿</span>
           <h2 class="grow">My screenshots &amp; images</h2>
           <button class="btn sm" id="att-pick">+ Add image</button>
           <input type="file" id="att-file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+          <button class="pmax" title="Fill the space (double-click the title bar)">⛶</button>
         </div>
         <p class="muted small att-hint" style="margin:0 0 12px">Rough work, a better solution from YouTube or a book, your own diagram… Click <b>📋 Paste</b> (or press Ctrl+V) after copying a screenshot or image, drag images here, or click <b>+ Add image</b>. Copied text goes into the note box you were last typing in.</p>
         <div id="att-drop" class="att-drop"><div id="att-list" class="att-list"></div></div>
@@ -797,9 +807,238 @@ async function viewQuestion(id, nStr) {
       (m, close) => { m.classList.add('wide'); m.querySelector('[data-close]').addEventListener('click', close); });
   });
   const drawer = mountQuestionDrawer(id, navF);
+  const panels = mountPanels(document.getElementById('qpanels'), document.getElementById('layout-btn'));
   const qtimer = mountQuestionTimer(id, n, a, t.questions.filter((x) => x.n !== n).reduce((s2, x) => s2 + (x.analysis?.analysisSec || 0), 0));
   window.scrollTo(0, drawerState.keepScroll ?? 0); drawerState.keepScroll = null;
-  return () => { qtimer.stop(); drawer.cleanup(); document.removeEventListener('keydown', onKey); document.removeEventListener('paste', onPaste); document.removeEventListener('focusin', onFocusIn); flush(); };
+  return () => { qtimer.stop(); drawer.cleanup(); panels.cleanup(); document.removeEventListener('keydown', onKey); document.removeEventListener('paste', onPaste); document.removeEventListener('focusin', onFocusIn); flush(); };
+}
+
+// ---------------------------------------------------------------- movable, resizable question panels
+// On wide screens the question, the solution and "My screenshots & images" are panels the student can
+// drag by their title bar and resize from any edge or corner. Dropping a panel at the left/right/top/
+// bottom edge snaps it to that half (a corner gives a quarter) and the other two fill the rest; dropping
+// it on another panel swaps the two. Panels that touch resize together, like split panes. The layout is
+// stored as fractions of the space, so it fits any window size, and it stays the same for every question
+// until the student changes it.
+const PANEL_KEYS = ['question', 'solution', 'images'];
+const PANEL_PRESETS = [
+  { id: 'default', label: 'Question and solution left, my images right', r: { question: [0, 0, 0.5, 0.6], solution: [0, 0.6, 0.5, 0.4], images: [0.5, 0, 0.5, 1] } },
+  { id: 'columns', label: 'Three columns', r: { question: [0, 0, 0.4, 1], solution: [0.4, 0, 0.3, 1], images: [0.7, 0, 0.3, 1] } },
+  { id: 'qleft', label: 'Question left, solution and my images right', r: { question: [0, 0, 0.5, 1], solution: [0.5, 0, 0.5, 0.5], images: [0.5, 0.5, 0.5, 0.5] } },
+  { id: 'qtop', label: 'Question on top, solution and my images below', r: { question: [0, 0, 1, 0.55], solution: [0, 0.55, 0.5, 0.45], images: [0.5, 0.55, 0.5, 0.45] } },
+];
+const PANEL_STORE = 'jta-panel-layout';
+const presetLayout = (p) => ({ rects: Object.fromEntries(PANEL_KEYS.map((k) => { const [x, y, w, h] = p.r[k]; return [k, { x, y, w, h }]; })), order: [...PANEL_KEYS], restore: {} });
+function loadPanelLayout() {
+  try {
+    const L = JSON.parse(localStorage.getItem(PANEL_STORE));
+    const ok = (r) => r && [r.x, r.y, r.w, r.h].every((v) => typeof v === 'number' && v >= -0.001 && v <= 1.001) && r.w >= 0.05 && r.h >= 0.05;
+    if (L && PANEL_KEYS.every((k) => ok(L.rects?.[k]))) {
+      const order = Array.isArray(L.order) && PANEL_KEYS.every((k) => L.order.includes(k)) ? L.order.filter((k) => PANEL_KEYS.includes(k)) : [...PANEL_KEYS];
+      return { rects: L.rects, order, restore: L.restore && typeof L.restore === 'object' ? L.restore : {} };
+    }
+  } catch {}
+  return presetLayout(PANEL_PRESETS[0]);
+}
+
+function mountPanels(root, layoutBtn) {
+  const mq = matchMedia('(min-width: 1200px) and (min-height: 600px)');
+  const el = Object.fromEntries(PANEL_KEYS.map((k) => [k, root.querySelector(`[data-panel="${k}"]`)]));
+  const G = 14, MINW = 220, MINH = 120, EDGE = 44, SNAP = 8, EPS = 0.004;
+  let L = loadPanelLayout();
+  const save = () => localStorage.setItem(PANEL_STORE, JSON.stringify(L));
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const end = (r, a) => a === 'x' ? r.x + r.w : r.y + r.h;
+
+  for (const k of PANEL_KEYS) for (const d of ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']) {
+    const h = document.createElement('div'); h.className = `rz rz-${d}`; h.dataset.dir = d; el[k].appendChild(h);
+  }
+  const ghost = document.createElement('div'); ghost.className = 'panel-ghost'; ghost.hidden = true; root.appendChild(ghost);
+
+  // Fractions → CSS: half a gap between panels that meet, none at the outer edges.
+  const place = (node, r) => {
+    const gl = r.x > EPS ? G / 2 : 0, gr = r.x + r.w < 1 - EPS ? G / 2 : 0;
+    const gt = r.y > EPS ? G / 2 : 0, gb = r.y + r.h < 1 - EPS ? G / 2 : 0;
+    Object.assign(node.style, { left: `calc(${r.x * 100}% + ${gl}px)`, top: `calc(${r.y * 100}% + ${gt}px)`,
+      width: `calc(${r.w * 100}% - ${gl + gr}px)`, height: `calc(${r.h * 100}% - ${gt + gb}px)` });
+  };
+  const apply = () => {
+    const on = mq.matches;
+    root.classList.toggle('panels-on', on);
+    for (const k of PANEL_KEYS) {
+      if (!on) { el[k].removeAttribute('style'); continue; }
+      place(el[k], L.rects[k]); el[k].style.zIndex = String(1 + L.order.indexOf(k));
+      el[k].classList.toggle('maxed', !!L.restore[k]);
+    }
+  };
+  const front = (k) => { if (L.order[L.order.length - 1] !== k) { L.order = [...L.order.filter((x) => x !== k), k]; apply(); save(); } };
+  const overlap = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+
+  // After a panel snaps to a half or a quarter, the other two share what is left (keeping their order).
+  const fitOthers = (k, R) => {
+    const z = L.rects[k];
+    const others = PANEL_KEYS.filter((o) => o !== k);
+    if (z.w > 1 - EPS && z.h > 1 - EPS) return;
+    if (!others.some((o) => overlap(L.rects[o], z) > 0.1 * L.rects[o].w * L.rects[o].h)) return;
+    const half = z.w > 1 - EPS || z.h > 1 - EPS;
+    const centre = (r) => [r.x + r.w / 2, r.y + r.h / 2];
+    if (half) {
+      const rest = z.w > 1 - EPS ? { x: 0, y: z.y > EPS ? 0 : z.h, w: 1, h: 1 - z.h } : { x: z.x > EPS ? 0 : z.w, y: 0, w: 1 - z.w, h: 1 };
+      const sideBySide = rest.w * R.width >= rest.h * R.height;
+      const [a, b] = [...others].sort((p, q) => sideBySide ? centre(L.rects[p])[0] - centre(L.rects[q])[0] : centre(L.rects[p])[1] - centre(L.rects[q])[1]);
+      if (sideBySide) { L.rects[a] = { ...rest, w: rest.w / 2 }; L.rects[b] = { ...rest, x: rest.x + rest.w / 2, w: rest.w / 2 }; }
+      else { L.rects[a] = { ...rest, h: rest.h / 2 }; L.rects[b] = { ...rest, y: rest.y + rest.h / 2, h: rest.h / 2 }; }
+    } else {
+      // Quarter: the quarter beside it in the same column, and the whole other column.
+      const left = z.x < EPS, top = z.y < EPS;
+      const col = { x: z.x, y: top ? 0.5 : 0, w: 0.5, h: 0.5 };
+      const big = { x: left ? 0.5 : 0, y: 0, w: 0.5, h: 1 };
+      const bc = [big.x + 0.25, 0.5];
+      const dist = (o) => Math.hypot(centre(L.rects[o])[0] - bc[0], centre(L.rects[o])[1] - bc[1]);
+      const [toBig, toCol] = [...others].sort((p, q) => dist(p) - dist(q));
+      L.rects[toBig] = big; L.rects[toCol] = col;
+    }
+    for (const o of others) delete L.restore[o];
+  };
+
+  // Where a dragged panel would land: an edge/corner zone, another panel (swap), or nowhere (free move).
+  const dropTarget = (x, y, R, k, S) => {
+    const W = R.width, H = R.height;
+    const nl = x < EDGE, nr = x > W - EDGE, nt = y < EDGE, nb = y > H - EDGE;
+    const cy = y < H * 0.25 ? 0 : y > H * 0.75 ? 1 : -1, cx = x < W * 0.25 ? 0 : x > W * 0.75 ? 1 : -1;
+    if ((nl || nr) && cy >= 0) return { rect: { x: nl ? 0 : 0.5, y: cy * 0.5, w: 0.5, h: 0.5 }, fit: true };
+    if ((nt || nb) && cx >= 0) return { rect: { x: cx * 0.5, y: nt ? 0 : 0.5, w: 0.5, h: 0.5 }, fit: true };
+    if (nl || nr) return { rect: { x: nl ? 0 : 0.5, y: 0, w: 0.5, h: 1 }, fit: true };
+    if (nt || nb) return { rect: { x: 0, y: nt ? 0 : 0.5, w: 1, h: 0.5 }, fit: true };
+    const fx = x / W, fy = y / H;
+    const under = [...L.order].reverse().find((o) => o !== k && fx >= S[o].x && fx <= S[o].x + S[o].w && fy >= S[o].y && fy <= S[o].y + S[o].h);
+    return under ? { rect: { ...S[under] }, swap: under } : null;
+  };
+
+  // Moving one edge of a panel also moves the touching edges of its neighbours.
+  const dragEdge = (k, side, S, delta, R) => {
+    const a = side === 'e' || side === 'w' ? 'x' : 'y', s = a === 'x' ? 'w' : 'h', b = a === 'x' ? 'y' : 'x', t = a === 'x' ? 'h' : 'w';
+    const isEnd = side === 'e' || side === 's';
+    const v0 = isEnd ? end(S[k], a) : S[k][a];
+    const across = (p) => Math.min(S[p][b] + S[p][t], S[k][b] + S[k][t]) - Math.max(S[p][b], S[k][b]) > EPS;
+    const others = PANEL_KEYS.filter((o) => o !== k && !L.restore[o]);
+    const opp = others.filter((o) => Math.abs((isEnd ? S[o][a] : end(S[o], a)) - v0) < EPS && across(o));
+    const same = opp.length ? others.filter((o) => Math.abs((isEnd ? end(S[o], a) : S[o][a]) - v0) < EPS) : [];
+    const endMovers = isEnd ? [k, ...same] : opp, startMovers = isEnd ? opp : [k, ...same];
+    const min = a === 'x' ? MINW / R.width : MINH / R.height;
+    const lo = Math.max(0, ...endMovers.map((p) => S[p][a] + min)), hi = Math.min(1, ...startMovers.map((p) => end(S[p], a) - min));
+    let v = v0 + delta;
+    const involved = new Set([...endMovers, ...startMovers]);
+    const lines = [0, 1, ...PANEL_KEYS.filter((o) => !involved.has(o)).flatMap((o) => [S[o][a], end(S[o], a)])];
+    const px = a === 'x' ? R.width : R.height;
+    for (const ln of lines) if (Math.abs(ln - v) * px < SNAP) { v = ln; break; }
+    v = clamp(v, lo, Math.max(lo, hi));
+    for (const p of endMovers) L.rects[p] = { ...L.rects[p], [s]: v - S[p][a] };
+    for (const p of startMovers) L.rects[p] = { ...L.rects[p], [a]: v, [s]: end(S[p], a) - v };
+  };
+
+  // The gap between two panels resizes them too: find the panel edge next to the pointer.
+  const gapEdge = (x, y) => {
+    for (const k of [...L.order].reverse()) {
+      const r = el[k].getBoundingClientRect(), inY = y > r.top && y < r.bottom, inX = x > r.left && x < r.right;
+      const side = inY && Math.abs(x - r.right) <= G ? 'e' : inY && Math.abs(x - r.left) <= G ? 'w' : inX && Math.abs(y - r.bottom) <= G ? 's' : inX && Math.abs(y - r.top) <= G ? 'n' : '';
+      if (side) return [el[k], side];
+    }
+    return [null, null];
+  };
+  const toggleMax = (k) => {
+    if (L.restore[k]) { L.rects[k] = L.restore[k]; delete L.restore[k]; }
+    else { L.restore[k] = { ...L.rects[k] }; L.rects[k] = { x: 0, y: 0, w: 1, h: 1 }; }
+    front(k); apply(); save();
+  };
+
+  const onDown = (e) => {
+    if (!mq.matches || e.button !== 0) return;
+    let panel = e.target.closest('.panel'), dir = e.target.closest('.rz')?.dataset.dir;
+    if (!panel && e.target === root) [panel, dir] = gapEdge(e.clientX, e.clientY);
+    if (!panel || !root.contains(panel)) return;
+    const k = panel.dataset.panel;
+    front(k);
+    const handle = dir ? { dataset: { dir } } : null;
+    if (e.target.closest('.pmax')) return;
+    if (!handle && (!e.target.closest('.panel-head') || e.target.closest('button, a, input, textarea, select'))) return;
+    e.preventDefault();
+    const R = root.getBoundingClientRect();
+    const S = Object.fromEntries(PANEL_KEYS.map((o) => [o, { ...L.rects[o] }]));
+    const sx = e.clientX, sy = e.clientY;
+    let moved = false, target = null;
+    const move = (ev) => {
+      const dxp = ev.clientX - sx, dyp = ev.clientY - sy;
+      if (!moved && Math.hypot(dxp, dyp) < 4) return;
+      if (!moved) { moved = true; root.classList.add(handle ? 'resizing' : 'moving'); panel.classList.add('active');
+        if (L.restore[k] && !handle) { S[k] = { ...L.restore[k], x: clamp(S[k].x, 0, 1 - L.restore[k].w), y: 0 }; delete L.restore[k]; panel.classList.remove('maxed'); } }
+      const dx = dxp / R.width, dy = dyp / R.height;
+      if (handle) {
+        if (L.restore[k]) { delete L.restore[k]; panel.classList.remove('maxed'); }
+        for (const side of handle.dataset.dir) dragEdge(k, side, S, side === 'e' || side === 'w' ? dx : dy, R);
+        for (const o of PANEL_KEYS) place(el[o], L.rects[o]);
+      } else {
+        L.rects[k] = { ...S[k], x: clamp(S[k].x + dx, 0, 1 - S[k].w), y: clamp(S[k].y + dy, 0, 1 - S[k].h) };
+        place(panel, L.rects[k]);
+        target = dropTarget(ev.clientX - R.left, ev.clientY - R.top, R, k, S);
+        ghost.hidden = !target;
+        if (target) { place(ghost, target.rect); ghost.dataset.label = target.swap ? 'Swap' : ''; }
+      }
+    };
+    const up = () => {
+      document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); document.removeEventListener('pointercancel', up);
+      root.classList.remove('moving', 'resizing'); panel.classList.remove('active'); ghost.hidden = true;
+      if (!moved) return;
+      if (!handle && target) {
+        if (target.swap) { L.rects[target.swap] = S[k]; delete L.restore[target.swap]; }
+        L.rects[k] = target.rect;
+        if (target.fit) fitOthers(k, R);
+      }
+      apply(); save();
+    };
+    document.addEventListener('pointermove', move); document.addEventListener('pointerup', up); document.addEventListener('pointercancel', up);
+  };
+  const onDbl = (e) => {
+    if (!mq.matches) return;
+    const head = e.target.closest('.panel-head'); if (!head || e.target.closest('button, a, input, textarea, select')) return;
+    toggleMax(head.closest('.panel').dataset.panel);
+  };
+  const onClick = (e) => { const b = e.target.closest('.pmax'); if (b && mq.matches) toggleMax(b.closest('.panel').dataset.panel); };
+  const onHover = (e) => {
+    if (!mq.matches || e.target !== root || root.classList.contains('resizing')) { if (e.target === root) root.style.cursor = ''; return; }
+    const side = gapEdge(e.clientX, e.clientY)[1];
+    root.style.cursor = side === 'e' || side === 'w' ? 'ew-resize' : side ? 'ns-resize' : '';
+  };
+  root.addEventListener('pointerdown', onDown);
+  root.addEventListener('pointermove', onHover);
+  root.addEventListener('dblclick', onDbl);
+  root.addEventListener('click', onClick);
+  mq.addEventListener('change', apply);
+
+  // Layout menu: ready-made arrangements, reset, and how to arrange the panels by hand.
+  let menu = null;
+  const closeMenu = () => { menu?.remove(); menu = null; document.removeEventListener('pointerdown', outside, true); };
+  const outside = (e) => { if (menu && !menu.contains(e.target) && e.target !== layoutBtn) closeMenu(); };
+  layoutBtn?.addEventListener('click', () => {
+    if (menu) return closeMenu();
+    menu = document.createElement('div'); menu.className = 'layout-menu';
+    menu.innerHTML = `<div class="muted small lm-hint">Drag a panel by its title bar. Drop it at an edge or corner to snap it there; drop it on another panel to swap them. Drag any edge to resize. Double-click a title bar to fill the space. Your layout stays the same for every question.</div>
+      ${PANEL_PRESETS.map((p) => `<button data-preset="${p.id}"><span class="lm-pic">${PANEL_KEYS.map((k) => { const [x, y, w, h] = p.r[k]; return `<i class="lm-${k}" style="left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${h * 100}%"></i>`; }).join('')}</span>${esc(p.label)}</button>`).join('')}`;
+    const r = layoutBtn.getBoundingClientRect();
+    Object.assign(menu.style, { top: `${r.bottom + 6}px`, left: `${Math.max(8, r.right - 340)}px` });
+    document.body.appendChild(menu);
+    menu.addEventListener('click', (e) => {
+      const p = PANEL_PRESETS.find((x) => x.id === e.target.closest('[data-preset]')?.dataset.preset); if (!p) return;
+      L = presetLayout(p); apply(); save(); closeMenu();
+    });
+    document.addEventListener('pointerdown', outside, true);
+  });
+
+  apply();
+  return {
+    cleanup: () => { mq.removeEventListener('change', apply); closeMenu(); },
+    layout: () => L,
+  };
 }
 
 // Your answer vs the correct one, in two boxes: a wrong pick is highlighted red, a right one green.
