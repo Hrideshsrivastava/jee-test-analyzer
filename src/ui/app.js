@@ -553,7 +553,6 @@ async function viewQuestion(id, nStr) {
         <div class="answers">
           ${answerBoxes(q, st)}
           <div class="box time ${slow ? 'slow' : ''}"><span class="muted small">Time spent</span><b>${q.timeSec != null ? fmtTime(q.timeSec) : esc(q.time || '—')}</b>${avgTime ? `<span class="muted small">${slow ? '⚠ ' : ''}Test average: ${fmtTime(avgTime)}</span>` : ''}</div>
-          ${optionRow(q, st)}
         </div>
         ${hasSol ? `<div class="solution ${showSolution ? '' : 'hidden'}" id="sol">
           <div class="row"><h2 class="grow">Solution</h2>${q.hasVideoSolution ? '<span class="tag">Video solution on site</span>' : ''}</div>
@@ -803,20 +802,14 @@ async function viewQuestion(id, nStr) {
   return () => { qtimer.stop(); drawer.cleanup(); document.removeEventListener('keydown', onKey); document.removeEventListener('paste', onPaste); document.removeEventListener('focusin', onFocusIn); flush(); };
 }
 
-// Your answer vs the correct one. For option questions, the options as letters with the one you
-// marked and the right one highlighted, so a wrong pick stands out.
+// Your answer vs the correct one, in two boxes: a wrong pick is highlighted red, a right one green.
 // Accepts "B", "A, C", "(B)", "Option B", "B." as option letters.
 const answerLetters = (v) => {
   const t = v ? String(v).replace(/\boptions?\b|[().]/gi, ' ') : '';
   return /^\s*[A-J](\s*(?:[,&/ ]|and)\s*[A-J])*\s*$/i.test(t) ? t.toUpperCase().match(/\b[A-J]\b/g) : null;
 };
-// Marked as correct (by the site or by the student): what they marked is the right answer, even if
-// the marked or correct answer was read in a different form, so nothing shows as wrong.
-function answerLettersFor(q, st) {
-  let mine = answerLetters(q.yourAnswer), right = answerLetters(q.correctAnswer);
-  if (st === 'correct') { if (right) mine = right; else if (mine) right = mine; }
-  return { mine, right };
-}
+// Marked as correct (by the site or by the student): "You marked" shows the correct answer, so both
+// boxes agree even if the marked answer was read in another form ("2" vs "(B)").
 function answerBoxes(q, st) {
   const shownMine = st === 'correct' && answerLetters(q.correctAnswer) && q.yourAnswer ? q.correctAnswer : q.yourAnswer;
   const wrong = st === 'incorrect' || st === 'partial';
@@ -825,21 +818,6 @@ function answerBoxes(q, st) {
   return `<div class="box mine ${st} ${wrong && q.yourAnswer ? 'wrongpick' : ''}"><span class="muted small">You marked</span><b>${esc(shownMine || (st === 'skipped' ? 'Not answered' : '—'))}</b>${verdict}</div>
           <div class="box right"><span class="muted small">Correct answer</span><b>${esc(q.correctAnswer || '—')}</b></div>`;
 }
-function optionRow(q, st) {
-  const { mine, right } = answerLettersFor(q, st);
-  let opts = '';
-  if ((mine || right) && (right || /correct|single|multiple|mcq|option/i.test(q.type || ''))) {
-    const count = Math.max(4, ...[...(mine || []), ...(right || [])].map((l) => l.charCodeAt(0) - 64));
-    opts = `<div class="optrow" aria-label="Options">${Array.from({ length: Math.min(count, 10) }, (_, i) => {
-      const l = String.fromCharCode(65 + i), isRight = right?.includes(l), isMine = mine?.includes(l);
-      const cls = [isRight && 'right', isMine && 'marked', isMine && !isRight && 'wrong'].filter(Boolean).join(' ');
-      const tip = isMine && isRight ? 'You marked this. Correct.' : isMine ? 'You marked this. Wrong.' : isRight ? 'Correct answer' : '';
-      return `<span class="opt ${cls}" title="${tip}">${l}${isMine && !isRight ? ' ✗' : isRight ? ' ✓' : ''}${isMine ? '<small>you</small>' : ''}</span>`;
-    }).join('')}</div>`;
-  }
-  return opts;
-}
-
 // ---------------------------------------------------------------- analysis timers
 // Global: a countdown for the whole analysis session (e.g. 2 or 3 hours), shown in the top bar on
 // every page. Per question: counts the time spent on the open question while you analyse it; it
