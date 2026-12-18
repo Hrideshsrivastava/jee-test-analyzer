@@ -379,8 +379,12 @@ module.exports = async function e2e({ importer, store, getWin }) {
       assert.strictEqual(await js(`!!document.getElementById('at-set')`), true, 'analysis timer button in top bar');
       await js(`document.getElementById('at-set').click()`); await sleep(300);
       await js(`document.querySelector('.modal [data-min="120"]').click()`); await sleep(1200);
-      { const ct = await js(`document.getElementById('at-clock').textContent`); assert.ok(/^1:59:[45]\d left$/.test(ct), 'global countdown running: ' + ct); }
-      await sleep(2300);
+      // The clock ticks once a second at a phase set when the app started, and rounds to the nearest
+      // second, so it can still read 2:00:00 here: give it up to one more tick, keeping the total wait.
+      let extra = 0, ct = await js(`document.getElementById('at-clock').textContent`);
+      while (ct === '2:00:00 left' && extra < 1100) { await sleep(100); extra += 100; ct = await js(`document.getElementById('at-clock').textContent`); }
+      assert.ok(/^1:59:[45]\d left$/.test(ct), 'global countdown running: ' + ct);
+      await sleep(2300 - extra);
       const v7 = await js(`document.getElementById('qtimer-v').textContent`);
       assert.ok(['0:02', '0:03', '0:04'].includes(v7), 'question timer counts: ' + v7);
       fs.writeFileSync(path.join(out, 'question-timers.png'), (await win.webContents.capturePage()).toPNG());
