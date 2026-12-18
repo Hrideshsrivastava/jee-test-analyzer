@@ -104,7 +104,7 @@
       return {
         text: text.slice(0, 300),
         img: img ? abs(img.src) : null,
-        selected: /select|checked|marked|chosen|your|attempt/i.test(cls) || aria('aria-checked') || aria('aria-selected') || aria('aria-pressed')
+        selected: /select|checked|marked|chosen|your|attempt/i.test(cls.replace(/\b[\w-]*(?:un|not-?|non-?)(?:select|check|mark|attempt)\w*/gi, '')) || aria('aria-checked') || aria('aria-selected') || aria('aria-pressed')
           || n.getAttribute('data-state') === 'checked' || /\b(your answer|you marked|marked by you|your choice)\b/i.test(text),
         correct: /(^|[^n])correct|right|success|green/i.test(cls) && !/incorrect/i.test(cls),
         wrong: /incorrect|wrong|error|danger|red/i.test(cls),
