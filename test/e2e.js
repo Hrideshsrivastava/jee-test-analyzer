@@ -220,6 +220,15 @@ module.exports = async function e2e({ importer, store, getWin }) {
       const pa = store.getTest(t.id).questions[4].analysis.attachments || [];
       assert.strictEqual(pa.length, 1, 'Paste button added the copied image');
       assert.ok(fs.statSync(store.resolveImage(t.id, pa[0].file)).size > 500, 'pasted-by-button image on disk');
+      // Only one Paste button, in the panel header beside + Add image, however many images there are.
+      await win.webContents.executeJavaScript(`document.querySelector('[data-paste]').click()`); await sleep(1200);
+      assert.strictEqual(store.getTest(t.id).questions[4].analysis.attachments.length, 2, 'second paste added a second image');
+      const pb = await win.webContents.executeJavaScript(`(() => { const b = [...document.querySelectorAll('[data-paste]')];
+        return { count: b.length, inHead: !!b[0]?.closest('#attach-card .panel-head'), nextIsAdd: b[0]?.nextElementSibling?.id === 'att-pick', inCards: document.querySelectorAll('#att-list [data-paste]').length }; })()`);
+      assert.deepStrictEqual(pb, { count: 1, inHead: true, nextIsAdd: true, inCards: 0 }, 'one Paste button, beside + Add image');
+      store.removeAttachment(t.id, 5, store.getTest(t.id).questions[4].analysis.attachments[1].id);
+      await win.webContents.executeJavaScript(`location.hash = '#/test/${t.id}'`); await sleep(300);
+      await win.webContents.executeJavaScript(`location.hash = '#/test/${t.id}/q/5'`); await sleep(700);
       await win.webContents.executeJavaScript(`document.getElementById('attach-card').scrollIntoView()`); await sleep(300);
       fs.writeFileSync(path.join(out, 'question-paste-button.png'), (await win.webContents.capturePage()).toPNG());
       clipboard.writeText(' + friction acts up the slope');
