@@ -29,11 +29,6 @@ const fmtTime = (sec) => {
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
   return h ? `${h}h ${m}m` : m ? `${m}m ${String(s).padStart(2, '0')}s` : `${s}s`;
 };
-const fmtClock = (sec) => {
-  const neg = sec < 0; sec = Math.abs(Math.round(sec));
-  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
-  return (neg ? '-' : '') + (h ? `${h}:${String(m).padStart(2, '0')}` : `${m}`) + ':' + String(s).padStart(2, '0');
-};
 const fmtDate = (d) => { try { return new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }); } catch { return d || ''; } };
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
@@ -50,7 +45,6 @@ function counts(questions) {
     c[statusOf(q)] = (c[statusOf(q)] || 0) + 1;
     if (q.marks != null) { c.marks += q.marks; c.hasMarks = true; }
     if (q.timeSec != null) { c.time += q.timeSec; c.hasTime = true; }
-    if (q.analysis?.analysisSec) c.analysisTime = (c.analysisTime || 0) + q.analysis.analysisSec;
     if (isAnalysed(q)) c.analysed++;
   }
   c.attempted = c.correct + c.incorrect + c.partial;
@@ -104,12 +98,16 @@ const routes = [
   [/^#?\/?$/, viewHome],
   [/^#\/import$/, viewImport],
   [/^#\/test\/([\w-]+)$/, viewTest],
-  [/^#\/test\/([\w-]+)\/q\/(\d+)$/, viewQuestion],
+  [/^#\/test\/([\w-]+)\/q\/(\d+)$/, (id, n) => viewQuestion(id, n)],
+  [/^#\/test\/([\w-]+)\/attempt\/(\d+)$/, (id, n) => { const run = attemptRun.current(); if (run) return viewQuestion(id, n, run); location.hash = `#/test/${id}`; }],
+  [/^#\/test\/([\w-]+)\/result\/(all|\d+)$/, viewResult],
   [/^#\/revision$/, viewRevision],
   [/^#\/settings$/, viewSettings],
 ];
 let cleanup = null;
 async function route() {
+  const stay = attemptRun.guard(location.hash || '#/');
+  if (stay) { location.hash = stay; return; }
   if (cleanup) { try { cleanup(); } catch {} cleanup = null; }
   const hash = location.hash || '#/';
   document.querySelectorAll('[data-nav]').forEach((a) => {
@@ -169,6 +167,7 @@ async function viewHome() {
             <span>Accuracy <b>${c.accuracy}%</b></span>
           </div>
           ${statusBar(c, 'Question status:')}
+          ${finishedAttempts(t).length ? (() => { const s = attemptSummary(t); return `<div class="small" style="margin-top:8px">${finishedAttempts(t).length + 1} attempts · <b>${s.done.size} of ${s.total}</b> right so far (${donePct(s)}%)</div>`; })() : ''}
           <div class="progress" title="Analysed ${c.analysed} of ${c.total}"><i style="width:${pct(c.analysed, c.total)}%"></i></div>
           <div class="muted small" style="margin-top:4px">Analysed ${c.analysed} / ${c.total}</div>
         </a>`;
@@ -268,7 +267,8 @@ async function viewTest(id) {
       <a class="btn ghost" href="#/">← Tests</a>
       <input id="tname" type="text" value="${esc(t.name)}" style="font-size:20px;font-weight:700;flex:1;min-width:240px;border-color:transparent;background:transparent" aria-label="Test name">
       <label class="row small muted">Taken on <input id="tdate" type="date" value="${esc(t.takenOn || '')}" style="width:auto"></label>
-      ${unanalysed ? `<a class="btn primary" href="#/test/${t.id}/q/${unanalysed.n}">${c.analysed ? 'Continue analysis' : 'Start analysis'} →</a>` : `<a class="btn primary" href="#/test/${t.id}/q/${qs[0]?.n || 1}">Review questions →</a>`}
+      ${unanalysed ? `<a class="btn" href="#/test/${t.id}/q/${unanalysed.n}">${c.analysed ? 'Continue analysis' : 'Start analysis'} →</a>` : `<a class="btn" href="#/test/${t.id}/q/${qs[0]?.n || 1}">Review questions →</a>`}
+      <button class="btn primary" data-new-attempt title="Retake this paper against the clock, in full screen">▶ New attempt</button>
     </div>
     <div class="tiles">
       ${c.hasMarks ? `<div class="tile"><div class="label">Score</div><div class="value">${c.marks}</div><div class="sub">from site marks</div></div>` : ''}
@@ -277,9 +277,9 @@ async function viewTest(id) {
       <div class="tile"><div class="label">Skipped</div><div class="value">${c.skipped}</div></div>
       <div class="tile"><div class="label">Accuracy</div><div class="value">${c.accuracy}%</div><div class="sub">of attempted</div></div>
       ${c.hasTime ? `<div class="tile"><div class="label">Time spent</div><div class="value">${fmtTime(c.time)}</div></div>` : ''}
-      ${c.analysisTime ? `<div class="tile"><div class="label">Analysis time</div><div class="value">${fmtTime(c.analysisTime)}</div><div class="sub">time you spent reviewing</div></div>` : ''}
       <div class="tile"><div class="label">Analysed</div><div class="value">${c.analysed}<span class="muted" style="font-size:15px"> / ${c.total}</span></div></div>
     </div>
+    ${attemptsCardHtml(t)}
 
     <div class="grid cols-2" style="margin-bottom:16px">
       <div class="card">
@@ -330,6 +330,7 @@ async function viewTest(id) {
       <div class="legend" style="margin-top:12px">${STATUS_ORDER.filter((s) => c[s]).map((s) => `<span><i style="background:var(--${s})"></i>${STATUS[s].label}</span>`).join('')}<span><i style="background:var(--accent);border-radius:50%"></i>Analysed</span><span>★ Revisit</span></div>
     </div>`;
 
+  mountAttemptsCard(t);
   const renderTopics = () => {
     const rows = byTopic(gridFilter.topicBy);
     document.getElementById('topics').innerHTML = `<table class="data">
@@ -484,21 +485,27 @@ function assignSubjectsModal(t, S) {
 // ---------------------------------------------------------------- question view
 let showSolution = localStorage.getItem('jta-show-solution') === '1';
 
-async function viewQuestion(id, nStr) {
+// With `run` (a running attempt) this is the same page in attempt mode: the answer, the solution and
+// what was marked before are hidden until asked for, and there is a row to mark a new answer.
+async function viewQuestion(id, nStr, run = null) {
   const n = parseInt(nStr, 10);
   const t = await api.tests.get(id);
   const S = await settings();
   const q = t.questions.find((x) => x.n === n);
-  if (!q) { location.hash = `#/test/${id}`; return; }
+  const qHref = (x) => `#/test/${id}/${run ? 'attempt' : 'q'}/${x}`;
+  if (!q) { location.hash = run ? qHref(t.questions[0].n) : `#/test/${id}`; return; }
   q.analysis = q.analysis || {};
   const a = q.analysis;
 
   // Navigation honours the filter chosen on the overview page.
-  let navF = {}; try { navF = JSON.parse(sessionStorage.getItem('jta-nav-filter') || '{}'); } catch {}
+  let navF = {}; try { navF = JSON.parse(sessionStorage.getItem(run ? 'jta-attempt-filter' : 'jta-nav-filter') || '{}'); } catch {}
   if (navF.testId && navF.testId !== id) navF = {};
   // The overview can filter by chapter through topic + topicBy; the drawer keeps chapter and topic apart.
   if (navF.topicBy === 'chapter' && navF.topic) { navF.chapter = navF.topic; navF.topic = ''; navF.topicBy = 'topic'; }
-  const passExcept = (x, skip) => (skip === 'status' || !navF.status || statusOf(x) === navF.status)
+  // In an attempt the question list only tells answered from not answered, never the old result.
+  const navStatus = (x) => (run ? (run.a.answers[x.n] ? 'answered' : 'unanswered') : statusOf(x));
+  const passExcept = (x, skip) => (skip === 'status' || !navF.status || navStatus(x) === navF.status)
+    && (!navF.only || navF.only.includes(x.n))
     && (skip === 'subject' || !navF.subject || subjectOf(x) === navF.subject)
     && (skip === 'chapter' || !navF.chapter || topicOf(x, 'chapter') === navF.chapter)
     && (skip === 'topic' || !navF.topic || topicOf(x, 'topic') === navF.topic)
@@ -508,7 +515,7 @@ async function viewQuestion(id, nStr) {
   if (!list.includes(q)) list = t.questions;
   const idx = list.indexOf(q);
   const prev = list[idx - 1], next = list[idx + 1];
-  const filterLabel = [navF.status && STATUS[navF.status]?.label, navF.subject, navF.chapter, navF.topic,
+  const filterLabel = [navF.only && navF.onlyLabel, navF.status && (run ? (navF.status === 'answered' ? 'Answered' : 'Not answered') : STATUS[navF.status]?.label), navF.subject, navF.chapter, navF.topic,
     navF.difficulty && (navF.difficulty === 'none' ? 'Difficulty not rated' : navF.difficulty)].filter(Boolean).join(' · ');
 
   const allChapters = new Set(); const allTopics = new Set(); const allTags = new Set(S.tags);
@@ -516,6 +523,7 @@ async function viewQuestion(id, nStr) {
   const st = statusOf(q);
   const solImgs = [...(q.images.solution || []), ...(q.images.solutionShots || [])];
   const hasSol = solImgs.length > 0;
+  let solShown = run ? false : showSolution; // an attempt starts every question with the solution hidden
   const solSkipped = !hasSol && t.solutionsLoaded === false;
   const timed = t.questions.filter((x) => x.timeSec != null && x.timeSec > 0);
   const avgTime = timed.length ? Math.round(timed.reduce((a2, x) => a2 + x.timeSec, 0) / timed.length) : 0;
@@ -528,46 +536,47 @@ async function viewQuestion(id, nStr) {
 
   $view.innerHTML = `
     <div class="qnav">
-      <a class="btn ghost" href="#/test/${id}">← ${esc(t.name)}</a>
-      <span class="ttimer" id="ttimer" title="Total time you've spent analysing this test, across all its questions"><span class="muted small">Total on this test</span> <b class="num" id="ttimer-v">${fmtClock(t.questions.reduce((s2, x) => s2 + (x.analysis?.analysisSec || 0), 0))}</b></span>
+      ${run ? `<b class="at-name">${esc(t.name)}</b><span class="at-tag">Attempt ${run.no}</span>` : `<a class="btn ghost" href="#/test/${id}">← ${esc(t.name)}</a>`}
       <span class="grow"></span>
       <button class="btn sm ghost layout-btn" id="layout-btn" title="Arrange the question, solution and image panels">▦ Layout</button>
       ${filterLabel ? `<span class="tag">Showing: ${esc(filterLabel)}</span>` : ''}
-      <a class="btn sm top-nav ${prev ? '' : 'disabled'}" ${prev ? `href="#/test/${id}/q/${prev.n}"` : 'aria-disabled="true"'}>← Prev <span class="kbd">←</span></a>
+      <a class="btn sm top-nav ${prev ? '' : 'disabled'}" ${prev ? `href="${qHref(prev.n)}"` : 'aria-disabled="true"'}>← Prev <span class="kbd">←</span></a>
       <span class="title">Q${q.n}</span><span class="muted small">${idx + 1} of ${list.length}</span>
-      <button class="qtimer" id="qtimer" title="Time you've spent analysing this question. It runs while the question is open and stops when you move to another one. Click to pause."><span class="ico">⏱</span> <b class="num" id="qtimer-v">${fmtClock(a.analysisSec || 0)}</b> <span class="muted small" id="qtimer-l">on this question</span></button>
-      <a class="btn sm top-nav ${next ? '' : 'disabled'}" ${next ? `href="#/test/${id}/q/${next.n}"` : 'aria-disabled="true"'}>Next → <span class="kbd">→</span></a>
+      <a class="btn sm top-nav ${next ? '' : 'disabled'}" ${next ? `href="${qHref(next.n)}"` : 'aria-disabled="true"'}>Next → <span class="kbd">→</span></a>
     </div>
-    <div class="qpage">
+    <div class="qpage ${run ? 'attempt hide-ans hide-mine' : ''}">
       <div class="qcols" id="qpanels">
       <div class="card panel" data-panel="question">
         <div class="panel-head">
           <span class="grip" title="Drag to move">⠿</span>
           <div class="qmeta grow">
-            <span class="status ${st}">${STATUS[st].label}</span>
+            <span class="status only-mine ${st}">${STATUS[st].label}</span>
             ${q.subject ? `<span class="tag">${esc(q.subject)}</span>` : ''}
             ${q.type ? `<span class="tag">${esc(q.type)}</span>` : ''}
             ${q.chapter ? `<span class="tag">${esc(q.chapter)}</span>` : ''}
             ${q.topic ? `<span class="tag">${esc(q.topic)}</span>` : ''}
-            ${q.marks != null ? `<span class="tag">Marks: ${q.marks > 0 ? '+' : ''}${q.marks}</span>` : ''}
+            ${q.marks != null ? `<span class="tag only-mine">Marks: ${q.marks > 0 ? '+' : ''}${q.marks}</span>` : ''}
             ${q.bookmarked ? '<span class="tag">Bookmarked on site</span>' : ''}
           </div>
           <button class="pmax" title="Fill the space (double-click the title bar)">⛶</button>
         </div>
         <div class="qimgs">${qImgs}</div>
+        ${run ? markRowHtml(q, run.a.answers[n]) : ''}
         <div class="answers">
-          ${answerBoxes(q, st)}
-          <div class="box time ${slow ? 'slow' : ''}"><span class="muted small">Time spent</span><b>${q.timeSec != null ? fmtTime(q.timeSec) : esc(q.time || '—')}</b>${avgTime ? `<span class="muted small">${slow ? '⚠ ' : ''}Test average: ${fmtTime(avgTime)}</span>` : ''}</div>
+          ${answerBoxes(q, st, !!run)}
+          <div class="box time only-mine ${slow ? 'slow' : ''}"><span class="muted small">Time spent</span><b>${q.timeSec != null ? fmtTime(q.timeSec) : esc(q.time || '—')}</b>${avgTime ? `<span class="muted small">${slow ? '⚠ ' : ''}Test average: ${fmtTime(avgTime)}</span>` : ''}</div>
         </div>
+        ${earlierMarksHtml(t, q)}
+        ${run ? '<div class="sol-foot"><button class="btn sm" id="togmine">Show what I marked before <span class="kbd">M</span></button></div>' : ''}
       </div>
 
-      <div class="card panel solution ${hasSol ? (showSolution ? '' : 'hidden') : solSkipped ? 'nosol' : 'nosol nosaved'}" id="sol" data-panel="solution">
+      <div class="card panel solution ${hasSol ? (solShown ? '' : 'hidden') : solSkipped ? 'nosol' : 'nosol nosaved'}" id="sol" data-panel="solution">
         <div class="panel-head row"><span class="grip" title="Drag to move">⠿</span><h2 class="grow">Solution</h2>${q.hasVideoSolution ? '<span class="tag">Video solution on site</span>' : ''}<button class="pmax" title="Fill the space (double-click the title bar)">⛶</button></div>
         ${hasSol ? `<div class="sol-body">
             ${solImgs.map((f) => `<img class="qimg" src="${imgUrl(id, f)}" alt="Solution ${q.n}">`).join('')}
           </div>
           <div class="sol-cover muted small"><span>Solution hidden. Try the question again first, then press <span class="kbd">S</span> or <b>Show solution</b>.</span></div>
-          <div class="sol-foot"><button class="btn sm" id="togsol">${showSolution ? 'Hide' : 'Show'} solution <span class="kbd">S</span></button></div>`
+          <div class="sol-foot"><button class="btn sm" id="togsol">${solShown ? 'Hide' : 'Show'} solution <span class="kbd">S</span></button></div>`
         : solSkipped ? `<p class="muted small sol-empty" style="margin:6px 0 0">Solutions weren't loaded for this test. To add them, import the same link again with <b>Load solutions</b> ticked (your notes are kept).</p>`
         : '<p class="muted small sol-empty" style="margin:6px 0 0">No solution was saved for this question.</p>'}
       </div>
@@ -591,7 +600,7 @@ async function viewQuestion(id, nStr) {
           <button class="flag ${a.revisit ? 'on' : ''}" id="flag" title="Revisit this question later" aria-pressed="${!!a.revisit}">★</button></div>
         <div class="an-grid">
         <div class="an-col">
-        <label class="field"><span>Status</span>
+        <label class="field only-mine"><span>Status</span>
           <select id="status">${STATUS_ORDER.map((s) => `<option value="${s}" ${st === s ? 'selected' : ''}>${STATUS[s].label}${s === q.status ? ' (from site)' : ''}</option>`).join('')}</select>
         </label>
         <div class="grid" style="grid-template-columns:1fr 1fr;gap:10px">
@@ -633,13 +642,13 @@ async function viewQuestion(id, nStr) {
         </div>
 
         <div class="an-foot">
-          <a class="btn foot-nav ${prev ? '' : 'disabled'}" ${prev ? `href="#/test/${id}/q/${prev.n}"` : 'aria-disabled="true"'}>← Prev <span class="kbd">←</span></a>
+          <a class="btn foot-nav ${prev ? '' : 'disabled'}" ${prev ? `href="${qHref(prev.n)}"` : 'aria-disabled="true"'}>← Prev <span class="kbd">←</span></a>
           <span class="foot-nav muted small">Q${q.n} · ${idx + 1} of ${list.length}</span>
           <button class="btn ${a.done ? '' : 'primary'} grow" id="done">${a.done ? '✓ Analysed' : 'Mark analysed'}${next ? ' & next →' : ''}</button>
-          <a class="btn foot-nav ${next ? '' : 'disabled'}" ${next ? `href="#/test/${id}/q/${next.n}"` : 'aria-disabled="true"'}>Next → <span class="kbd">→</span></a>
+          <a class="btn foot-nav ${next ? '' : 'disabled'}" ${next ? `href="${qHref(next.n)}"` : 'aria-disabled="true"'}>Next → <span class="kbd">→</span></a>
         </div>
       </aside>
-    </div>${questionDrawerHtml(t, q, navF, passExcept)}`;
+    </div>${questionDrawerHtml(t, q, navF, passExcept, run)}`;
 
   // --- saving
   const savedEl = document.getElementById('saved');
@@ -695,17 +704,24 @@ async function viewQuestion(id, nStr) {
     const s = await settings(); if (!s.tags.includes(g)) await saveSettings({ ...s, tags: [...s.tags, g] });
   });
 
+  const setSol = (on) => {
+    if (!hasSol) return;
+    solShown = on;
+    document.getElementById('sol').classList.toggle('hidden', !on);
+    document.getElementById('togsol').innerHTML = `${on ? 'Hide' : 'Show'} solution <span class="kbd">S</span>`;
+  };
+  const att = run ? mountAttemptQuestion(t, q, run, setSol) : null;
   const toggleSol = () => {
+    if (att) return att.toggleAnswer();
     if (!hasSol) return;
     showSolution = !showSolution; localStorage.setItem('jta-show-solution', showSolution ? '1' : '0');
-    document.getElementById('sol').classList.toggle('hidden', !showSolution);
-    document.getElementById('togsol').innerHTML = `${showSolution ? 'Hide' : 'Show'} solution <span class="kbd">S</span>`;
+    setSol(showSolution);
   };
   document.getElementById('togsol')?.addEventListener('click', toggleSol);
 
   document.getElementById('done').addEventListener('click', async () => {
     set({ analysis: { done: true } }); await flush();
-    if (next) location.hash = `#/test/${id}/q/${next.n}`; else { toast('All done for this list!'); route(); }
+    if (next) location.hash = qHref(next.n); else { toast('All done for this list!'); route(); }
   });
 
   // --- attachments (pasted / dropped / picked images, each with its own note)
@@ -794,11 +810,14 @@ async function viewQuestion(id, nStr) {
   });
 
   const onKey = (e) => {
+    if (document.querySelector('.modal-bg')) return;
     if (e.target.matches('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.key === 'ArrowLeft' && prev) location.hash = `#/test/${id}/q/${prev.n}`;
-    else if (e.key === 'ArrowRight' && next) location.hash = `#/test/${id}/q/${next.n}`;
+    if (e.key === 'ArrowLeft' && prev) location.hash = qHref(prev.n);
+    else if (e.key === 'ArrowRight' && next) location.hash = qHref(next.n);
     else if (e.key.toLowerCase() === 's') toggleSol();
     else if (e.key.toLowerCase() === 'q') drawer.toggle();
+    else if (att && e.key.toLowerCase() === 'm') att.toggleMine();
+    else if (att && /^[a-j]$/i.test(e.key)) att.pick(e.key.toUpperCase());
     else if (e.key === 'Escape') drawer.close(true);
   };
   document.addEventListener('keydown', onKey);
@@ -807,11 +826,10 @@ async function viewQuestion(id, nStr) {
     modal(`<img src="${img.getAttribute('src')}" alt="" style="max-width:100%;display:block;margin:0 auto;background:#fff;border-radius:8px"><div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" data-close>Close</button></div>`,
       (m, close) => { m.classList.add('wide'); m.querySelector('[data-close]').addEventListener('click', close); });
   });
-  const drawer = mountQuestionDrawer(id, navF);
+  const drawer = mountQuestionDrawer(id, navF, run);
   const panels = mountPanels(document.getElementById('qpanels'), document.getElementById('layout-btn'));
-  const qtimer = mountQuestionTimer(id, n, a, t.questions.filter((x) => x.n !== n).reduce((s2, x) => s2 + (x.analysis?.analysisSec || 0), 0));
   window.scrollTo(0, drawerState.keepScroll ?? 0); drawerState.keepScroll = null;
-  return () => { qtimer.stop(); drawer.cleanup(); panels.cleanup(); document.removeEventListener('keydown', onKey); document.removeEventListener('paste', onPaste); document.removeEventListener('focusin', onFocusIn); flush(); };
+  return () => { att?.cleanup(); drawer.cleanup(); panels.cleanup(); document.removeEventListener('keydown', onKey); document.removeEventListener('paste', onPaste); document.removeEventListener('focusin', onFocusIn); flush(); };
 }
 
 // ---------------------------------------------------------------- movable, resizable question panels
@@ -1050,124 +1068,20 @@ const answerLetters = (v) => {
 };
 // Marked as correct (by the site or by the student): "You marked" shows the correct answer, so both
 // boxes agree even if the marked answer was read in another form ("2" vs "(B)").
-function answerBoxes(q, st) {
+function answerBoxes(q, st, attempt = false) {
   const shownMine = st === 'correct' && answerLetters(q.correctAnswer) && q.yourAnswer ? q.correctAnswer : q.yourAnswer;
   const wrong = st === 'incorrect' || st === 'partial';
   const verdict = !q.yourAnswer ? '' : st === 'correct' ? '<span class="verdict ok">✓ Right</span>'
     : st === 'incorrect' ? '<span class="verdict bad">✗ Wrong</span>' : st === 'partial' ? '<span class="verdict part">Partly right</span>' : '';
-  return `<div class="box mine ${st} ${wrong && q.yourAnswer ? 'wrongpick' : ''}"><span class="muted small">You marked</span><b>${esc(shownMine || (st === 'skipped' ? 'Not answered' : '—'))}</b>${verdict}</div>
-          <div class="box right"><span class="muted small">Correct answer</span><b>${esc(q.correctAnswer || '—')}</b></div>`;
+  return `<div class="box mine only-mine ${st} ${wrong && q.yourAnswer ? 'wrongpick' : ''}"><span class="muted small">${attempt ? 'You marked in the test' : 'You marked'}</span><b>${esc(shownMine || (st === 'skipped' ? 'Not answered' : '—'))}</b>${verdict}</div>
+          <div class="box right"><span class="muted small">Correct answer</span><b class="only-ans">${esc(q.correctAnswer || '—')}</b>${attempt ? '<button class="btn sm ans-ph" data-show-ans>Show <span class="kbd">S</span></button>' : ''}</div>`;
 }
-// ---------------------------------------------------------------- analysis timers
-// Global: a countdown for the whole analysis session (e.g. 2 or 3 hours), shown in the top bar on
-// every page. Per question: counts the time spent on the open question while you analyse it; it
-// stops when you move to another question (or close the window / pause the countdown), and that
-// question's own count starts. Saved on the question as analysis.analysisSec.
-const analysisTimer = (() => {
-  const KEY = 'jta-analysis-timer';
-  let st = null; try { st = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch {}
-  const listeners = new Set();
-  const save = () => { st ? localStorage.setItem(KEY, JSON.stringify(st)) : localStorage.removeItem(KEY); listeners.forEach((f) => f()); render(); };
-  const left = () => (!st ? null : st.endAt ? (st.endAt - Date.now()) / 1000 : st.remaining);
-  const api_ = {
-    active: () => !!st,
-    running: () => !!(st && st.endAt),
-    left,
-    start(sec) { st = { duration: sec, endAt: Date.now() + sec * 1000, remaining: null, alerted: false }; save(); },
-    pause() { if (st?.endAt) { st.remaining = left(); st.endAt = null; save(); } },
-    resume() { if (st && !st.endAt) { st.endAt = Date.now() + st.remaining * 1000; st.remaining = null; save(); } },
-    stop() { st = null; save(); },
-    onChange(f) { listeners.add(f); return () => listeners.delete(f); },
-  };
-  const el = document.getElementById('atimer');
-  function render() {
-    if (!el) return;
-    if (!st) {
-      el.className = 'atimer';
-      el.innerHTML = `<button class="btn sm ghost" id="at-set" title="Set a time limit for your analysis, e.g. 2 or 3 hours">⏱ Analysis timer</button>`;
-      return;
-    }
-    el.innerHTML = `<span class="at-clock num" id="at-clock"></span>
-      <button class="btn sm ghost" id="at-pp" title="${st.endAt ? 'Pause' : 'Resume'} the analysis timer">${st.endAt ? 'Pause' : 'Resume'}</button>
-      <button class="btn sm ghost" id="at-stop" title="Stop and clear the analysis timer">✕</button>`;
-    tick();
-  }
-  function tick() {
-    if (!st || !el) return;
-    const s = left();
-    const c = el.querySelector('#at-clock');
-    el.className = 'atimer on' + (s <= 0 ? ' over' : s <= 600 ? ' warn' : '') + (st.endAt ? '' : ' paused');
-    if (c) c.textContent = s <= 0 ? `Time's up +${fmtClock(-s)}` : `${fmtClock(s)} left${st.endAt ? '' : ' · paused'}`;
-    if (s <= 0 && !st.alerted) { st.alerted = true; localStorage.setItem(KEY, JSON.stringify(st)); toast(`Analysis time is up (${fmtTime(st.duration)}).`); }
-  }
-  el?.addEventListener('click', (e) => {
-    const b = e.target.closest('button'); if (!b) return;
-    if (b.id === 'at-pp') st?.endAt ? api_.pause() : api_.resume();
-    else if (b.id === 'at-stop') { if (confirm('Stop the analysis timer?')) api_.stop(); }
-    else if (b.id === 'at-set') setTimerModal();
-  });
-  function setTimerModal() {
-    modal(`<h2>Analysis timer</h2>
-      <p class="muted" style="margin-top:0">How long do you want to give yourself to analyse this test? The countdown stays in the top bar, and each question also keeps its own time.</p>
-      <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:14px">${[[30, '30 min'], [60, '1 hour'], [90, '1½ hours'], [120, '2 hours'], [180, '3 hours']].map(([m, l]) => `<button class="btn" data-min="${m}">${l}</button>`).join('')}</div>
-      <div class="row" style="gap:8px;align-items:end">
-        <label class="field" style="margin:0"><span>Hours</span><input id="at-h" type="number" min="0" max="12" value="2" style="width:90px"></label>
-        <label class="field" style="margin:0"><span>Minutes</span><input id="at-m" type="number" min="0" max="59" value="0" style="width:90px"></label>
-        <span class="grow"></span><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="at-go">Start</button>
-      </div>`, (m, close) => {
-      m.querySelectorAll('[data-min]').forEach((b) => b.addEventListener('click', () => { api_.start(+b.dataset.min * 60); close(); }));
-      m.querySelector('[data-close]').addEventListener('click', close);
-      m.querySelector('#at-go').addEventListener('click', () => {
-        const sec = (Math.max(0, +m.querySelector('#at-h').value || 0) * 60 + Math.max(0, +m.querySelector('#at-m').value || 0)) * 60;
-        if (!sec) return toast('Set at least one minute');
-        api_.start(sec); close();
-      });
-    });
-  }
-  api_.openSetup = setTimerModal;
-  setInterval(tick, 1000);
-  render();
-  return api_;
-})();
-
-function mountQuestionTimer(testId, n, a, othersSec = 0) {
-  let total = a.analysisSec || 0, paused = false, last = performance.now(), unsaved = 0, stopped = false;
-  const btn = document.getElementById('qtimer'), v = document.getElementById('qtimer-v'), lab = document.getElementById('qtimer-l');
-  const tv = document.getElementById('ttimer-v');
-  // Runs while this question is open, the window is visible, and the analysis countdown isn't paused.
-  const running = () => !stopped && !paused && document.visibilityState === 'visible' && !(analysisTimer.active() && !analysisTimer.running());
-  const persist = () => {
-    if (!unsaved) return;
-    unsaved = 0; a.analysisSec = Math.round(total);
-    api.tests.updateQuestion(testId, n, { analysis: { analysisSec: a.analysisSec } }).catch(() => {});
-  };
-  const step = () => {
-    const now = performance.now(), dt = (now - last) / 1000; last = now;
-    if (running() && dt < 5) { total += dt; unsaved += dt; }
-    if (unsaved >= 5) persist();
-    const on = running();
-    if (v) v.textContent = fmtClock(Math.floor(total));
-    if (tv) tv.textContent = fmtClock(Math.floor(othersSec + total));
-    if (btn) { btn.classList.toggle('paused', !on); btn.title = on ? 'Time you\'ve spent analysing this question. Click to pause.' : 'Paused. Click to resume.'; }
-    if (lab) lab.textContent = on ? 'on this question' : (analysisTimer.active() && !analysisTimer.running() ? 'paused with the analysis timer' : 'paused');
-  };
-  btn?.addEventListener('click', () => { step(); paused = !paused; step(); });
-  const iv = setInterval(step, 1000);
-  const onVis = () => step();
-  document.addEventListener('visibilitychange', onVis);
-  const off = analysisTimer.onChange(() => step());
-  step();
-  return {
-    total: () => total,
-    stop() { if (stopped) return; step(); stopped = true; clearInterval(iv); document.removeEventListener('visibilitychange', onVis); off(); persist(); },
-  };
-}
-
 // ---------------------------------------------------------------- question drawer
 // Slides in from the right edge of the question page: jump to any question and filter the list
 // that Prev/Next walks through. Stays open while you click through questions.
 const drawerState = { open: false, gridScroll: 0, keepScroll: null };
-function questionDrawerHtml(t, q, navF, passExcept) {
+function questionDrawerHtml(t, q, navF, passExcept, run = null) {
+  const answered = (x) => !!run.a.answers[x.n];
   const qs = t.questions;
   const sel = (k, label, all, vals, labels = {}) => {
     const cur = navF[k] || '';
@@ -1181,11 +1095,13 @@ function questionDrawerHtml(t, q, navF, passExcept) {
   const topics = [...new Set(inSubj.filter((x) => !navF.chapter || topicOf(x, 'chapter') === navF.chapter).map((x) => topicOf(x, 'topic')))].sort((a, b) => a.localeCompare(b));
   const base = qs.filter((x) => passExcept(x, 'status'));
   const c = counts(base);
-  const tabs = [['', 'All', c.total], ...STATUS_ORDER.filter((s) => s !== 'partial' || c.partial).map((s) => [s, s === 'review' ? 'Review' : s === 'partial' ? 'Partial' : STATUS[s].label, c[s]])];
-  const shown = base.filter((x) => !navF.status || statusOf(x) === navF.status);
+  const tabs = run ? [['', 'All', c.total], ['answered', 'Answered', base.filter(answered).length], ['unanswered', 'Not answered', base.filter((x) => !answered(x)).length]]
+    : [['', 'All', c.total], ...STATUS_ORDER.filter((s) => s !== 'partial' || c.partial).map((s) => [s, s === 'review' ? 'Review' : s === 'partial' ? 'Partial' : STATUS[s].label, c[s]])];
+  const shown = base.filter((x) => !navF.status || (run ? (answered(x) ? 'answered' : 'unanswered') : statusOf(x)) === navF.status);
+  const chip = (x) => (run ? { cls: answered(x) ? 'answered' : 'skipped', label: answered(x) ? 'Answered' : 'Not answered' } : { cls: statusOf(x), label: STATUS[statusOf(x)].label });
   const groups = (navF.subject || subjects.length < 2 ? [{ s: '', list: shown }] : subjects.map((s) => ({ s, list: shown.filter((x) => subjectOf(x) === s) })))
     .filter((g) => g.list.length);
-  const active = ['status', 'subject', 'chapter', 'topic', 'difficulty'].some((k) => navF[k]);
+  const active = ['status', 'subject', 'chapter', 'topic', 'difficulty', 'only'].some((k) => navF[k]);
   return `
     <div class="qd-edge" id="qd-edge" title="Questions (Q)"><span class="qd-tab" aria-hidden="true">‹</span></div>
     <aside class="qdrawer ${drawerState.open ? 'open no-anim' : ''}" id="qdrawer" aria-label="Question navigator" aria-hidden="${!drawerState.open}">
@@ -1200,12 +1116,12 @@ function questionDrawerHtml(t, q, navF, passExcept) {
       </div>
       <div class="qd-tabs" role="tablist">${tabs.map(([s, label, n]) => `<button role="tab" class="${(navF.status || '') === s ? 'on' : ''}" data-st="${s}" aria-selected="${(navF.status || '') === s}">
         <span>${label}</span><b class="${s}">${n}</b></button>`).join('')}</div>
-      <div class="qd-grid" id="qd-grid">${groups.length ? groups.map((g) => `${g.s ? `<h3>${esc(g.s)}</h3>` : ''}<div class="qd-chips">${g.list.map((x) => `<a class="qchip ${statusOf(x)} ${x === q ? 'cur' : ''}" href="#/test/${t.id}/q/${x.n}" title="Q${x.n} · ${STATUS[statusOf(x)].label}${x.topic ? ' · ' + esc(x.topic) : ''}"${x === q ? ' aria-current="page"' : ''}>${x.n}${isAnalysed(x) ? '<span class="dot"></span>' : ''}${x.analysis?.revisit ? '<span class="star">★</span>' : ''}</a>`).join('')}</div>`).join('')
+      <div class="qd-grid" id="qd-grid">${groups.length ? groups.map((g) => `${g.s ? `<h3>${esc(g.s)}</h3>` : ''}<div class="qd-chips">${g.list.map((x) => `<a class="qchip ${chip(x).cls} ${x === q ? 'cur' : ''}" href="#/test/${t.id}/${run ? 'attempt' : 'q'}/${x.n}" title="Q${x.n} · ${chip(x).label}${x.topic ? ' · ' + esc(x.topic) : ''}"${x === q ? ' aria-current="page"' : ''}>${x.n}${isAnalysed(x) ? '<span class="dot"></span>' : ''}${x.analysis?.revisit ? '<span class="star">★</span>' : ''}</a>`).join('')}</div>`).join('')
         : '<p class="muted small">No questions match these filters.</p>'}</div>
       <div class="qd-foot muted small">${shown.length} of ${qs.length} questions · Prev/Next follow these filters · <span class="kbd">Q</span> opens/closes</div>
     </aside>`;
 }
-function mountQuestionDrawer(testId, navF) {
+function mountQuestionDrawer(testId, navF, run = null) {
   const edge = document.getElementById('qd-edge'), d = document.getElementById('qdrawer'), grid = document.getElementById('qd-grid');
   let openT, closeT, selectBusy = false;
   const open = () => { clearTimeout(closeT); d.classList.remove('no-anim'); d.classList.add('open'); d.setAttribute('aria-hidden', 'false'); drawerState.open = true; };
@@ -1230,7 +1146,7 @@ function mountQuestionDrawer(testId, navF) {
   });
   const apply = (patch) => {
     Object.assign(navF, patch, { testId, topicBy: 'topic' });
-    sessionStorage.setItem('jta-nav-filter', JSON.stringify(navF));
+    sessionStorage.setItem(run ? 'jta-attempt-filter' : 'jta-nav-filter', JSON.stringify(navF));
     drawerState.gridScroll = 0; drawerState.keepScroll = window.scrollY;
     route();
   };
@@ -1243,7 +1159,7 @@ function mountQuestionDrawer(testId, navF) {
   });
   d.addEventListener('click', (e) => {
     const tab = e.target.closest('[data-st]'); if (tab) apply({ status: tab.dataset.st });
-    if (e.target.closest('#qd-reset')) apply({ status: '', subject: '', chapter: '', topic: '', difficulty: '' });
+    if (e.target.closest('#qd-reset')) apply({ status: '', subject: '', chapter: '', topic: '', difficulty: '', only: null, onlyLabel: '' });
   });
   const outside = (e) => { if (drawerState.open && !d.contains(e.target) && !edge.contains(e.target)) close(true); };
   document.addEventListener('mousedown', outside);
@@ -1405,4 +1321,4 @@ function updateText(u) {
 api.updates.get().then((u) => { UPDATE = u; renderUpdateBanner(); });
 api.updates.onState((u) => { UPDATE = { ...(UPDATE || {}), ...u }; renderUpdateBanner(); });
 
-route();
+attemptRun.resume().catch((e) => console.error(e)).then(() => { if (!attemptRun.current()) route(); });

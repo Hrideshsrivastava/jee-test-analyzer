@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, Menu, clipboard, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, Menu, clipboard, nativeImage, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
@@ -32,8 +32,34 @@ function createWindow() {
   // Links inside the app open in the normal browser.
   mainWin.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   mainWin.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file:')) { e.preventDefault(); if (/^https?:/.test(url)) shell.openExternal(url); } });
+  guardWindow(mainWin);
   mainWin.webContents.on('context-menu', (_e, params) => showContextMenu(mainWin, params));
 }
+
+// During a timed attempt the window is locked: full screen, on top, and it can't be closed,
+// minimised or reloaded. Ctrl+Alt+Del and similar system keys always work; no app can block them.
+let locked = false;
+function setLocked(on) {
+  if (!mainWin || mainWin.isDestroyed()) { locked = false; return; }
+  if (locked === on) return;
+  locked = on;
+  mainWin.setMinimizable(!on);
+  mainWin.setAlwaysOnTop(on, 'screen-saver');
+  mainWin.setKiosk(on);
+  if (on) mainWin.focus();
+}
+function guardWindow(win) {
+  win.on('close', (e) => { if (locked) e.preventDefault(); });
+  win.on('query-session-end', () => { locked = false; }); // never hold up a Windows shutdown
+  win.on('unresponsive', () => setLocked(false)); // never trap the student in a frozen app
+  win.webContents.on('render-process-gone', () => setLocked(false));
+  win.webContents.on('before-input-event', (e, input) => {
+    if (!locked || input.type !== 'keyDown') return;
+    const k = input.key.toLowerCase(), cmd = input.control || input.meta;
+    if (['f11', 'f5', 'f12', 'alt'].includes(k) || (input.alt && k === 'f4') || (cmd && ['w', 'q', 'r', 'm', 'h', 'n'].includes(k)) || (input.control && input.meta && k === 'f') || (cmd && (input.shift || input.alt) && k === 'i')) e.preventDefault();
+  });
+}
+app.on('before-quit', (e) => { if (locked) e.preventDefault(); });
 
 // Local file behind a jta://img/<test>/<file> URL, or null.
 function imageFileFor(url) {
@@ -97,13 +123,18 @@ app.whenReady().then(() => {
   const h = (ch, fn) => ipcMain.handle(ch, async (_e, ...args) => fn(...args));
   h('settings:get', () => store.settings());
   h('settings:save', (s) => store.saveSettings(s));
-  h('tests:list', () => store.listTests().map(({ questions, ...t }) => ({ ...t, questions: questions.map(({ n, status, marks, subject, timeSec, analysis }) => ({ n, status, marks, subject, timeSec, analysis })) })));
+  h('tests:list', () => store.listTests().map(({ questions, ...t }) => ({ ...t, questions: questions.map(({ n, status, marks, subject, timeSec, analysis, type, correctAnswer }) => ({ n, status, marks, subject, timeSec, analysis, type, correctAnswer })) })));
   h('tests:get', (id) => store.getTest(id));
   h('tests:all', () => store.listTests());
   h('tests:save', (t) => store.saveTest(t));
   h('tests:updateQuestion', (id, n, patch) => store.updateQuestion(id, n, patch));
   h('tests:redetect', (id) => redetect(store, id));
   h('tests:renameSubject', (id, from, to) => { const t = store.getTest(id); let c = 0; for (const q of t.questions) if ((q.subject || null) === (from === 'Unassigned' ? null : from)) { q.subject = to.trim() || null; c++; } store.saveTest(t); return c; });
+  h('attempt:start', (id, sec) => store.startAttempt(id, sec));
+  h('attempt:answer', (id, aid, n, answer, seen) => store.answerAttempt(id, aid, n, answer, seen));
+  h('attempt:finish', (id, aid) => store.finishAttempt(id, aid));
+  h('attempt:active', () => store.activeAttempt());
+  h('attempt:lock', (on) => setLocked(!!on));
   h('att:add', (id, n, att) => store.addAttachment(id, n, att));
   h('att:update', (id, n, attId, patch) => store.updateAttachment(id, n, attId, patch));
   h('att:remove', (id, n, attId) => store.removeAttachment(id, n, attId));
@@ -138,6 +169,7 @@ app.whenReady().then(() => {
   h('image:copy', (url) => { const f = imageFileFor(url); if (!f) return false; clipboard.writeImage(nativeImage.createFromPath(f)); return true; });
 
   createWindow();
+  powerMonitor.on('shutdown', () => { locked = false; });
   if (!process.env.JTA_E2E) updater.init(send);
   if (process.env.JTA_E2E) mainWin.webContents.once('did-finish-load', () => require('../../test/e2e')({ importer, store, getWin: () => mainWin }));
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });

@@ -332,11 +332,12 @@ class Importer {
       if (good(prev.name)) test.name = prev.name;
       test.takenOn = prev.takenOn || test.takenOn;
       test.notes = prev.notes || '';
+      if (prev.attempts) test.attempts = prev.attempts;
       test.importedAt = prev.importedAt || test.importedAt;
       this.store.saveTest(test);
       this.store.deleteTest(prev.id);
       try { fs.rmSync(path.join(this.store.dir, 'debug', `${prev.id}-network.json`), { force: true }); } catch {}
-      this.log('This test was imported before. Updated it and kept all your notes, tags and images.');
+      this.log('This test was imported before. Updated it and kept all your notes, tags, images and attempts.');
     } else {
       this.store.saveTest(test);
     }

@@ -72,6 +72,54 @@ class Store {
     return q;
   }
 
+  // ---- attempts: timed retakes, stored on the test. Attempt 1 is the original test itself.
+  startAttempt(id, durationSec) {
+    const sec = Math.round(Number(durationSec));
+    if (!(sec > 0 && sec <= 12 * 3600)) throw new Error('Bad duration');
+    const running = this.activeAttempt();
+    if (running && !running.expired) throw new Error('Another attempt is still running');
+    const t = this.getTest(id), now = Date.now();
+    const a = { id: now.toString(36) + Math.random().toString(36).slice(2, 6), startedAt: new Date(now).toISOString(), endAt: new Date(now + sec * 1000).toISOString(), durationSec: sec, answers: {}, seen: {}, endedAt: null };
+    t.attempts = [...(t.attempts || []), a];
+    this.saveTest(t);
+    return a;
+  }
+
+  _attempt(id, aid) {
+    const t = this.getTest(id), a = (t.attempts || []).find((x) => x.id === aid);
+    if (!a) throw new Error('Attempt not found');
+    return { t, a };
+  }
+
+  /** answer: 'B', 'A,C', '12.5' or null to clear; seen: marked with the right answer on screen. */
+  answerAttempt(id, aid, n, answer, seen = false) {
+    const { t, a } = this._attempt(id, aid);
+    // A little grace, so an answer typed in the last moment is not lost.
+    if (a.endedAt || Date.now() > Date.parse(a.endAt) + 3000) throw new Error('This attempt has ended');
+    if (!t.questions.some((q) => q.n === n)) throw new Error('No question ' + n);
+    if (answer) a.answers[n] = String(answer).slice(0, 40); else delete a.answers[n];
+    if (answer && seen) a.seen[n] = true; else delete a.seen[n];
+    this.saveTest(t);
+    return a;
+  }
+
+  finishAttempt(id, aid) {
+    const { t, a } = this._attempt(id, aid);
+    if (!a.endedAt) { a.endedAt = new Date(Math.min(Date.now(), Date.parse(a.endAt))).toISOString(); this.saveTest(t); }
+    return a;
+  }
+
+  /** The unfinished attempt, if any. One whose time ran out while the app was closed is finished here. */
+  activeAttempt() {
+    for (const t of this.listTests()) {
+      const a = (t.attempts || []).find((x) => !x.endedAt);
+      if (!a) continue;
+      const expired = Date.now() >= Date.parse(a.endAt);
+      return { testId: t.id, attempt: expired ? this.finishAttempt(t.id, a.id) : a, expired };
+    }
+    return null;
+  }
+
   /** Save a user-added image (pasted screenshot, photo of rough work…) for a question. */
   addAttachment(id, n, { data, mime, caption = '' }) {
     const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }[mime];
