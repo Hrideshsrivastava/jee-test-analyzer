@@ -16,6 +16,7 @@ description: How to build and verify a change in JEE Test Analyzer (Electron app
 | Subject/chapter/test-name detection from captured JSON | `src/main/subjects.js` |
 | JSON + image storage, attachments, backup export/import | `src/main/store.js` |
 | Auto-update (electron-updater) | `src/main/updater.js` |
+| UI: timed attempts, grading, results | `src/ui/attempts.js` |
 | UI: hash router, all views | `src/ui/app.js`, `src/ui/index.html`, `src/ui/styles.css` |
 | Fixture site imitating the PW Solutions page and APIs | `test/fixture/server.js` |
 | E2E checks + screenshots | `test/e2e.js` (launched by `test/run-e2e.js`) |

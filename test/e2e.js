@@ -379,52 +379,100 @@ module.exports = async function e2e({ importer, store, getWin }) {
       console.log('✓ movable panels: snap, swap, shared-border resize, kept across questions, layout menu');
     }
 
-    // Timers: a global analysis countdown in the top bar, and a per-question timer that stops when
-    // you move to another question (its time is saved) while the next question's starts.
+    // Attempts: a timed retake in a locked full-screen window. The answer, the solution and what was
+    // marked before are hidden; results are kept per attempt and combined.
+    // Test: Q1, 4, 7 right, Q2, 6 wrong, the rest skipped.
     {
       const js = (c) => win.webContents.executeJavaScript(c);
-      await js(`analysisTimer.stop()`); // a clean start even if an earlier run left one going
-      await js(`location.hash = '#/test/${t.id}/q/7'`); await sleep(800);
-      assert.strictEqual(await js(`!!document.getElementById('at-set')`), true, 'analysis timer button in top bar');
-      await js(`document.getElementById('at-set').click()`); await sleep(300);
-      await js(`document.querySelector('.modal [data-min="120"]').click()`); await sleep(1200);
-      // The clock ticks once a second at a phase set when the app started, and rounds to the nearest
-      // second, so it can still read 2:00:00 here: give it up to one more tick, keeping the total wait.
-      let extra = 0, ct = await js(`document.getElementById('at-clock').textContent`);
-      while (ct === '2:00:00 left' && extra < 1100) { await sleep(100); extra += 100; ct = await js(`document.getElementById('at-clock').textContent`); }
-      assert.ok(/^1:59:[45]\d left$/.test(ct), 'global countdown running: ' + ct);
-      await sleep(2300 - extra);
-      const v7 = await js(`document.getElementById('qtimer-v').textContent`);
-      assert.ok(['0:02', '0:03', '0:04'].includes(v7), 'question timer counts: ' + v7);
-      fs.writeFileSync(path.join(out, 'question-timers.png'), (await win.webContents.capturePage()).toPNG());
-      await js(`location.hash = '#/test/${t.id}/q/8'`); await sleep(900);
-      const s7 = store.getTest(t.id).questions[6].analysis.analysisSec;
-      assert.ok(s7 >= 2 && s7 <= 5, 'Q7 time saved when moving on: ' + s7);
-      assert.ok(['0:00', '0:01'].includes(await js(`document.getElementById('qtimer-v').textContent`)), 'next question starts its own timer');
-      { const all = store.getTest(t.id).questions.reduce((a2, x) => a2 + (x.analysis?.analysisSec || 0), 0);
-        const [m, sec] = (await js(`document.getElementById('ttimer-v').textContent`)).split(':').map(Number);
-        assert.ok(m * 60 + sec >= all && m * 60 + sec <= all + 2, `test total shown (${m}:${sec} vs ${all}s)`);
-        const L = await js(`(() => { const a = document.getElementById('ttimer').getBoundingClientRect(), b = document.getElementById('qtimer').getBoundingClientRect(); return { gap: b.left - a.right, w: innerWidth }; })()`);
-        assert.ok(L.gap > L.w / 3, 'test total and question timer are on opposite sides: ' + JSON.stringify(L)); }
-      // Pausing the countdown pauses the question timer too.
-      await js(`document.getElementById('at-pp').click()`); await sleep(1200);
-      assert.ok(/paused/.test(await js(`document.getElementById('at-clock').textContent`)), 'countdown paused');
-      const p1 = await js(`document.getElementById('qtimer-v').textContent`); await sleep(2100);
-      assert.strictEqual(await js(`document.getElementById('qtimer-v').textContent`), p1, 'question timer paused with the countdown');
-      assert.strictEqual(await js(`document.getElementById('qtimer-l').textContent`), 'paused with the analysis timer');
-      await js(`document.getElementById('at-pp').click()`); await sleep(300);
-      // Coming back to Q7 continues from its saved time.
-      await js(`location.hash = '#/test/${t.id}/q/7'`); await sleep(800);
-      assert.ok(await js(`document.getElementById('qtimer-v').textContent`) >= '0:0' + s7, 'Q7 continues from saved time');
-      // Time's up.
-      await js(`analysisTimer.start(1)`); await sleep(2200);
-      assert.ok(/^Time's up/.test(await js(`document.getElementById('at-clock').textContent`)), 'time up shown');
-      assert.ok(await js(`document.getElementById('atimer').classList.contains('over')`), 'time up highlighted');
-      await js(`analysisTimer.stop()`); await sleep(200);
-      assert.strictEqual(await js(`!!document.getElementById('at-set')`), true, 'timer cleared');
-      await js(`location.hash = '#/test/${t.id}'`); await sleep(800);
-      assert.ok(await js(`[...document.querySelectorAll('.tile .label')].some(l => l.textContent === 'Analysis time')`), 'overview shows total analysis time');
-      console.log('✓ analysis timer and per-question timer checks passed');
+      const shot = async (name) => fs.writeFileSync(path.join(out, name + '.png'), (await win.webContents.capturePage()).toPNG());
+      const visible = (sel) => js(`!!document.querySelector('${sel}')?.offsetParent`);
+      const key = async (k) => { win.webContents.sendInputEvent({ type: 'keyDown', keyCode: k }); win.webContents.sendInputEvent({ type: 'keyUp', keyCode: k }); await sleep(250); };
+      const go = async (n) => { await js(`location.hash = '#/test/${t.id}/attempt/${n}'`); await sleep(700); };
+      const att = () => store.getTest(t.id).attempts;
+      // Grading rules.
+      const g = (type, right, ans) => js(`gradeAnswer(${JSON.stringify({ type, correctAnswer: right })}, ${JSON.stringify(ans)})`);
+      assert.strictEqual(await g('Numeric', '2.5 – 2.7', '2.6'), 'correct'); assert.strictEqual(await g('Numeric', '13', '13.0'), 'correct');
+      assert.strictEqual(await g('Numeric', '-3 – -1', '-2'), 'correct'); assert.strictEqual(await g('Numeric', '13', '31'), 'incorrect');
+      assert.strictEqual(await g('Single Correct', '(B)', 'B'), 'correct'); assert.strictEqual(await g('Single Correct', '2', 'B'), 'correct');
+      assert.strictEqual(await g('Multiple Correct', 'A, C', 'A,C'), 'correct'); assert.strictEqual(await g('Multiple Correct', 'A, C', 'A'), 'partial');
+      assert.strictEqual(await g('Multiple Correct', 'A, C', 'A,B'), 'incorrect'); assert.strictEqual(await g('Single Correct', null, 'A'), 'nokey');
+      assert.strictEqual(await g('Single Correct', 'B', ''), 'skipped');
+
+      await js(`location.hash = '#/test/${t.id}'`); await sleep(700);
+      assert.strictEqual(await js(`document.querySelector('.at-big').textContent`), '33%', 'progress starts from the test');
+      assert.strictEqual(await js(`document.querySelectorAll('.atimer:not([hidden]), .qtimer, .ttimer').length`), 0, 'old timers gone');
+      await js(`document.querySelector('.page-head [data-new-attempt]').click()`); await sleep(300);
+      await shot('attempt-start');
+      await js(`document.querySelector('#at-pick [data-min="120"]').click(); document.getElementById('at-go').click()`); await sleep(1500);
+      assert.ok(/attempt\/1$/.test(await js('location.hash')), 'attempt opens on question 1');
+      assert.ok(/^01:59:5\d$/.test(await js(`document.getElementById('at-clock').textContent`)), 'countdown on top');
+      assert.strictEqual(att()[0].durationSec, 7200);
+      // Locked: closing, leaving the page and quitting do nothing.
+      assert.ok(win.isKiosk() && win.isAlwaysOnTop(), 'full screen and on top');
+      win.close(); app.quit(); await sleep(400);
+      assert.ok(!win.isDestroyed(), 'window stays open');
+      await js(`location.hash = '#/settings'`); await sleep(600);
+      assert.ok(/attempt\/1$/.test(await js('location.hash')), 'other pages are not reachable');
+      win.setContentSize(1360, 880);
+      // Hidden by default, on their own keys.
+      await go(2);
+      for (const s2 of ['.box.right b', '.box.mine', '.box.time', '.qmeta .status', '#status', '#sol .sol-body']) assert.strictEqual(await visible(s2), false, s2 + ' hidden');
+      await shot('attempt-hidden');
+      await key('m');
+      assert.ok(await visible('.box.mine') && await visible('.qmeta .status') && !(await visible('.box.right b')), 'M shows only what was marked');
+      await key('m'); assert.strictEqual(await visible('.box.mine'), false, 'M hides it again');
+      await key('s');
+      assert.ok(await visible('.box.right b') && await visible('#sol .sol-body') && !(await visible('.box.mine')), 'S shows only the answer and solution');
+      await key('s');
+      // Q2 numeric (answer already seen), Q1 wrong with a changed mind, Q3 right by keyboard, then S.
+      await js(`(() => { const i = document.getElementById('mark-num'); i.value = '13'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`); await sleep(700);
+      await go(1); await js(`document.querySelector('[data-l="C"]').click()`); await js(`document.querySelector('[data-l="A"]').click()`); await sleep(300);
+      await go(3); assert.strictEqual(await visible('#sol .sol-body'), false, 'solution hidden again on the next question');
+      await key('b'); await key('s');
+      assert.strictEqual(await js(`document.getElementById('mark-verdict').textContent`), '✓ Right');
+      await shot('attempt-shown');
+      await key('q'); await sleep(400);
+      assert.deepStrictEqual(await js(`[...document.querySelectorAll('#qd-grid .qchip.answered')].map((x) => +x.getAttribute('href').split('attempt/')[1])`), [1, 2, 3], 'question list shows answered ones');
+      assert.strictEqual(await js(`document.querySelector('#qdrawer [data-st="answered"] b').textContent`), '3', 'answered count is live');
+      assert.strictEqual(await js(`document.querySelectorAll('#qd-grid .qchip.correct, #qd-grid .qchip.incorrect').length`), 0, 'question list gives nothing away');
+      await shot('attempt-drawer'); await key('q'); await sleep(300);
+      assert.deepStrictEqual(att()[0].answers, { 1: 'A', 2: '13', 3: 'B' }); assert.deepStrictEqual(att()[0].seen, { 2: true });
+      // A restart carries on with the same clock.
+      win.webContents.reload(); await sleep(1800);
+      assert.ok(/attempt\/1$/.test(await js('location.hash')) && /^01:5/.test(await js(`document.getElementById('at-clock').textContent`)), 'attempt resumes');
+      // Time runs out.
+      await js(`attemptRun.current().a.endAt = new Date(Date.now() + 1500).toISOString()`); await sleep(3200);
+      assert.ok(!win.isKiosk() && !win.isAlwaysOnTop(), 'unlocked when time ends');
+      assert.ok(att()[0].endedAt, 'attempt saved as finished');
+      assert.ok(/result\/2$/.test(await js('location.hash')), 'result opens by itself');
+      win.setContentSize(1360, 880); await sleep(500);
+      const tiles = () => js(`Object.fromEntries([...document.querySelectorAll('.tile')].map((x) => [x.querySelector('.label').textContent, x.querySelector('.value').textContent]))`);
+      let T = await tiles();
+      assert.deepStrictEqual([T.Marks, T.Right, T.Wrong, T['Newly right'], T['Right so far']], ['7 / 36', '2', '1', '+2', '5 / 9'], JSON.stringify(T));
+      await shot('attempt-result');
+      assert.throws(() => store.answerAttempt(t.id, att()[0].id, 4, 'A'), /ended/, 'no marking after the end');
+      // Combined: Q1 stays right although it went wrong this time.
+      await js(`location.hash = '#/test/${t.id}/result/all'`); await sleep(600);
+      T = await tiles(); assert.deepStrictEqual([T.Completed, T.Right, T.Wrong], ['56%', '5', '1'], JSON.stringify(T));
+      await shot('attempt-combined');
+      await js(`document.getElementById('go-wrong').click()`); await sleep(800);
+      assert.strictEqual(await js(`document.querySelector('.qnav .title').nextElementSibling.textContent`), '1 of 4', 'goes through only the ones not right');
+      await js(`location.hash = '#/test/${t.id}/q/1'`); await sleep(700);
+      assert.ok(/Attempt 2: A/.test(await js(`document.querySelector('.earlier').textContent`)) && await visible('.box.mine'), 'normal mode shows the later attempts');
+      await js(`location.hash = '#/test/${t.id}'`); await sleep(700);
+      assert.strictEqual(await js(`document.querySelector('.at-big').textContent`), '56%');
+      await js(`document.getElementById('attempts-card').scrollIntoView()`); await sleep(200); await shot('attempt-progress');
+      // End attempt asks first. An attempt whose time ran out while the app was closed is finished on start.
+      await js(`document.querySelector('[data-new-attempt]').click()`); await sleep(200); await js(`document.getElementById('at-go').click()`); await sleep(1200);
+      await js(`document.getElementById('at-end').click()`); await sleep(200);
+      assert.ok(!att()[1].endedAt && await js(`!!document.getElementById('at-end-yes')`), 'asks before ending');
+      await js(`document.getElementById('at-end-yes').click()`); await sleep(900);
+      assert.ok(att()[1].endedAt && !win.isKiosk(), 'End attempt ends it and unlocks');
+      const late = store.startAttempt(t.id, 60), lt = store.getTest(t.id);
+      lt.attempts[2].endAt = new Date(Date.now() - 1000).toISOString(); store.saveTest(lt);
+      const act = store.activeAttempt(); assert.ok(act.expired && act.attempt.id === late.id && att()[2].endedAt); assert.strictEqual(store.activeAttempt(), null);
+      win.setContentSize(1360, 880); await sleep(300);
+      console.log('✓ attempts: lock, hidden answers, marking, result, combined progress');
     }
 
     // Backup round trip
@@ -445,6 +493,7 @@ module.exports = async function e2e({ importer, store, getWin }) {
     const q2b = t2.questions[1];
     assert.strictEqual(q2b.analysis.notes, 'Sign error while integrating.', 'notes kept');
     assert.strictEqual(q2b.analysis.attachments.length, 1, 'image kept');
+    assert.strictEqual(t2.attempts.length, 3, 'attempts kept');
     assert.ok(fs.existsSync(store.resolveImage(t2.id, q2b.analysis.attachments[0].file)), 'image file moved');
     console.log('✓ re-import keeps notes and images');
 
