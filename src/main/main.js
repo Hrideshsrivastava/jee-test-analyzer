@@ -132,6 +132,7 @@ app.whenReady().then(() => {
   h('tests:renameSubject', (id, from, to) => { const t = store.getTest(id); let c = 0; for (const q of t.questions) if ((q.subject || null) === (from === 'Unassigned' ? null : from)) { q.subject = to.trim() || null; c++; } store.saveTest(t); return c; });
   h('attempt:start', (id, sec) => store.startAttempt(id, sec));
   h('attempt:answer', (id, aid, n, answer, seen) => store.answerAttempt(id, aid, n, answer, seen));
+  h('attempt:analysed', (id, aid, n, first) => store.markAnalysed(id, aid, n, first));
   h('attempt:finish', (id, aid) => store.finishAttempt(id, aid));
   h('attempt:active', () => store.activeAttempt());
   h('attempt:lock', (on) => setLocked(!!on));

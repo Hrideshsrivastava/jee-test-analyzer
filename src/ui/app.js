@@ -562,12 +562,12 @@ async function viewQuestion(id, nStr, run = null) {
         </div>
         <div class="qimgs">${qImgs}</div>
         ${run ? markRowHtml(q, run.a.answers[n]) : ''}
+        ${run ? '<div class="minefoot"><button class="btn sm" id="togmine">Show what I marked before <span class="kbd">M</span></button></div>' : ''}
         <div class="answers">
           ${answerBoxes(q, st, !!run)}
           <div class="box time only-mine ${slow ? 'slow' : ''}"><span class="muted small">Time spent</span><b>${q.timeSec != null ? fmtTime(q.timeSec) : esc(q.time || '—')}</b>${avgTime ? `<span class="muted small">${slow ? '⚠ ' : ''}Test average: ${fmtTime(avgTime)}</span>` : ''}</div>
         </div>
         ${earlierMarksHtml(t, q)}
-        ${run ? '<div class="sol-foot"><button class="btn sm" id="togmine">Show what I marked before <span class="kbd">M</span></button></div>' : ''}
       </div>
 
       <div class="card panel solution ${hasSol ? (solShown ? '' : 'hidden') : solSkipped ? 'nosol' : 'nosol nosaved'}" id="sol" data-panel="solution">
@@ -660,7 +660,10 @@ async function viewQuestion(id, nStr, run = null) {
     catch (e) { savedEl.textContent = 'Not saved!'; toast('Could not save: ' + e.message); }
   };
   const flushSoon = debounce(flush, 400);
+  const wasAnalysed = isAnalysed(q);
+  const countAnalysed = () => { if (run) attemptRun.analysed(n, !wasAnalysed); };
   const set = (patch) => {
+    if (patch.analysis) countAnalysed();
     if (patch.analysis) { Object.assign(a, patch.analysis); pending.analysis = { ...(pending.analysis || {}), ...patch.analysis }; }
     for (const k of ['subject', 'chapter', 'topic']) if (k in patch) pending[k] = patch[k];
     savedEl.textContent = 'Saving…';
@@ -710,7 +713,7 @@ async function viewQuestion(id, nStr, run = null) {
     document.getElementById('sol').classList.toggle('hidden', !on);
     document.getElementById('togsol').innerHTML = `${on ? 'Hide' : 'Show'} solution <span class="kbd">S</span>`;
   };
-  const att = run ? mountAttemptQuestion(t, q, run, setSol) : null;
+  const att = run ? mountAttemptQuestion(t, q, run, (on) => { setSol(on); if (on) countAnalysed(); }) : null;
   const toggleSol = () => {
     if (att) return att.toggleAnswer();
     if (!hasSol) return;
@@ -827,7 +830,7 @@ async function viewQuestion(id, nStr, run = null) {
       (m, close) => { m.classList.add('wide'); m.querySelector('[data-close]').addEventListener('click', close); });
   });
   const drawer = mountQuestionDrawer(id, navF, run);
-  const panels = mountPanels(document.getElementById('qpanels'), document.getElementById('layout-btn'));
+  const panels = mountPanels(document.getElementById('qpanels'), document.getElementById('layout-btn'), run);
   window.scrollTo(0, drawerState.keepScroll ?? 0); drawerState.keepScroll = null;
   return () => { att?.cleanup(); drawer.cleanup(); panels.cleanup(); document.removeEventListener('keydown', onKey); document.removeEventListener('paste', onPaste); document.removeEventListener('focusin', onFocusIn); flush(); };
 }
@@ -848,24 +851,35 @@ const PANEL_PRESETS = [
 ];
 const PANEL_STORE = 'jta-panel-layout';
 const presetLayout = (p) => ({ rects: Object.fromEntries(PANEL_KEYS.map((k) => { const [x, y, w, h] = p.r[k]; return [k, { x, y, w, h }]; })), order: [...PANEL_KEYS], restore: {} });
-function loadPanelLayout() {
+const sameRects = (a, b) => PANEL_KEYS.every((k) => ['x', 'y', 'w', 'h'].every((v) => Math.abs(a[k][v] - b[k][v]) < 0.002));
+// On a laptop screen an attempt gives the question the full height of the left side, because the
+// marking row and the pinned list leave too little room above the solution. Only while the student
+// hasn't arranged the panels.
+function loadPanelLayout(run) {
+  const L = readPanelLayout();
+  const std = presetLayout(PANEL_PRESETS[0]);
+  if (run && innerHeight < 950 && !L.chosen && sameRects(L.rects, std.rects)) return { ...presetLayout(PANEL_PRESETS.find((p) => p.id === 'qleft')), auto: true };
+  return L;
+}
+function readPanelLayout() {
   try {
     const L = JSON.parse(localStorage.getItem(PANEL_STORE));
     const ok = (r) => r && [r.x, r.y, r.w, r.h].every((v) => typeof v === 'number' && v >= -0.001 && v <= 1.001) && r.w >= 0.05 && r.h >= 0.05;
     if (L && PANEL_KEYS.every((k) => ok(L.rects?.[k]))) {
       const order = Array.isArray(L.order) && PANEL_KEYS.every((k) => L.order.includes(k)) ? L.order.filter((k) => PANEL_KEYS.includes(k)) : [...PANEL_KEYS];
-      return { rects: L.rects, order, restore: L.restore && typeof L.restore === 'object' ? L.restore : {} };
+      return { rects: L.rects, order, restore: L.restore && typeof L.restore === 'object' ? L.restore : {}, chosen: !!L.chosen };
     }
   } catch {}
   return presetLayout(PANEL_PRESETS[0]);
 }
 
-function mountPanels(root, layoutBtn) {
+function mountPanels(root, layoutBtn, run = null) {
   const mq = matchMedia('(min-width: 1200px) and (min-height: 600px)');
   const el = Object.fromEntries(PANEL_KEYS.map((k) => [k, root.querySelector(`[data-panel="${k}"]`)]));
   const G = 14, MINW = 220, MINH = 120, EDGE = 44, SNAP = 8, EPS = 0.004;
-  let L = loadPanelLayout();
-  const save = () => localStorage.setItem(PANEL_STORE, JSON.stringify(L));
+  let L = loadPanelLayout(run);
+  const autoRects = L.auto ? structuredClone(L.rects) : null;
+  const save = () => { if (autoRects && !L.chosen && sameRects(L.rects, autoRects)) return; localStorage.setItem(PANEL_STORE, JSON.stringify(L)); };
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const end = (r, a) => a === 'x' ? r.x + r.w : r.y + r.h;
 
@@ -1048,7 +1062,7 @@ function mountPanels(root, layoutBtn) {
     document.body.appendChild(menu);
     menu.addEventListener('click', (e) => {
       const p = PANEL_PRESETS.find((x) => x.id === e.target.closest('[data-preset]')?.dataset.preset); if (!p) return;
-      L = presetLayout(p); apply(); save(); closeMenu();
+      L = { ...presetLayout(p), chosen: true }; apply(); save(); closeMenu();
     });
     document.addEventListener('pointerdown', outside, true);
   });
@@ -1080,8 +1094,11 @@ function answerBoxes(q, st, attempt = false) {
 // Slides in from the right edge of the question page: jump to any question and filter the list
 // that Prev/Next walks through. Stays open while you click through questions.
 const drawerState = { open: false, gridScroll: 0, keepScroll: null };
+// In an attempt the list is pinned beside the question unless the student unpins it.
+const navPinned = (run) => !!run && localStorage.getItem('jta-attempt-nav-pin') !== '0' && matchMedia('(min-width: 1100px)').matches;
 function questionDrawerHtml(t, q, navF, passExcept, run = null) {
   const answered = (x) => !!run.a.answers[x.n];
+  const pinned = navPinned(run), isOpen = pinned || drawerState.open;
   const qs = t.questions;
   const sel = (k, label, all, vals, labels = {}) => {
     const cur = navF[k] || '';
@@ -1104,9 +1121,10 @@ function questionDrawerHtml(t, q, navF, passExcept, run = null) {
   const active = ['status', 'subject', 'chapter', 'topic', 'difficulty', 'only'].some((k) => navF[k]);
   return `
     <div class="qd-edge" id="qd-edge" title="Questions (Q)"><span class="qd-tab" aria-hidden="true">‹</span></div>
-    <aside class="qdrawer ${drawerState.open ? 'open no-anim' : ''}" id="qdrawer" aria-label="Question navigator" aria-hidden="${!drawerState.open}">
+    <aside class="qdrawer ${isOpen ? 'open no-anim' : ''}" id="qdrawer" aria-label="Question navigator" aria-hidden="${!isOpen}">
       <div class="qd-head"><h2 class="grow">Questions</h2>
         ${active ? '<button class="btn sm ghost" id="qd-reset">Clear filters</button>' : ''}
+        ${run ? `<button class="btn sm ghost" id="qd-pin" aria-pressed="${pinned}" title="${pinned ? 'Unpin: hide the list until you move to the right edge' : 'Pin: keep the list open beside the question'}">📌 ${pinned ? 'Unpin' : 'Pin'}</button>` : ''}
         <button class="btn sm ghost" id="qd-close" aria-label="Close question navigator">✕</button></div>
       <div class="qd-filters">
         ${sel('subject', 'Subject', 'All', subjects)}
@@ -1118,15 +1136,20 @@ function questionDrawerHtml(t, q, navF, passExcept, run = null) {
         <span>${label}</span><b class="${s}">${n}</b></button>`).join('')}</div>
       <div class="qd-grid" id="qd-grid">${groups.length ? groups.map((g) => `${g.s ? `<h3>${esc(g.s)}</h3>` : ''}<div class="qd-chips">${g.list.map((x) => `<a class="qchip ${chip(x).cls} ${x === q ? 'cur' : ''}" href="#/test/${t.id}/${run ? 'attempt' : 'q'}/${x.n}" title="Q${x.n} · ${chip(x).label}${x.topic ? ' · ' + esc(x.topic) : ''}"${x === q ? ' aria-current="page"' : ''}>${x.n}${isAnalysed(x) ? '<span class="dot"></span>' : ''}${x.analysis?.revisit ? '<span class="star">★</span>' : ''}</a>`).join('')}</div>`).join('')
         : '<p class="muted small">No questions match these filters.</p>'}</div>
-      <div class="qd-foot muted small">${shown.length} of ${qs.length} questions · Prev/Next follow these filters · <span class="kbd">Q</span> opens/closes</div>
+      <div class="qd-foot muted small">${shown.length} of ${qs.length} questions · Prev/Next follow these filters${pinned ? '' : ' · <span class="kbd">Q</span> opens/closes'}</div>
     </aside>`;
 }
 function mountQuestionDrawer(testId, navF, run = null) {
   const edge = document.getElementById('qd-edge'), d = document.getElementById('qdrawer'), grid = document.getElementById('qd-grid');
   let openT, closeT, selectBusy = false;
+  const pinned = navPinned(run);
+  document.body.classList.toggle('nav-pinned', pinned);
+  document.getElementById('qd-pin')?.addEventListener('click', () => {
+    localStorage.setItem('jta-attempt-nav-pin', pinned ? '0' : '1'); drawerState.open = false; route();
+  });
   const open = () => { clearTimeout(closeT); d.classList.remove('no-anim'); d.classList.add('open'); d.setAttribute('aria-hidden', 'false'); drawerState.open = true; };
   const close = (force) => {
-    if (selectBusy && !force) return;
+    if (pinned || (selectBusy && !force)) return;
     clearTimeout(openT); d.classList.remove('no-anim'); d.classList.remove('open'); d.setAttribute('aria-hidden', 'true'); drawerState.open = false; selectBusy = false;
   };
   grid.scrollTop = drawerState.gridScroll;
@@ -1163,7 +1186,7 @@ function mountQuestionDrawer(testId, navF, run = null) {
   });
   const outside = (e) => { if (drawerState.open && !d.contains(e.target) && !edge.contains(e.target)) close(true); };
   document.addEventListener('mousedown', outside);
-  return { toggle: () => (d.classList.contains('open') ? close(true) : open()), close, cleanup: () => { clearTimeout(openT); clearTimeout(closeT); document.removeEventListener('mousedown', outside); } };
+  return { toggle: () => (d.classList.contains('open') ? close(true) : open()), close, cleanup: () => { document.body.classList.remove('nav-pinned'); clearTimeout(openT); clearTimeout(closeT); document.removeEventListener('mousedown', outside); } };
 }
 
 // ---------------------------------------------------------------- revision bank

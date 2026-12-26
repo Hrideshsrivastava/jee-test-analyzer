@@ -79,7 +79,7 @@ class Store {
     const running = this.activeAttempt();
     if (running && !running.expired) throw new Error('Another attempt is still running');
     const t = this.getTest(id), now = Date.now();
-    const a = { id: now.toString(36) + Math.random().toString(36).slice(2, 6), startedAt: new Date(now).toISOString(), endAt: new Date(now + sec * 1000).toISOString(), durationSec: sec, answers: {}, seen: {}, endedAt: null };
+    const a = { id: now.toString(36) + Math.random().toString(36).slice(2, 6), startedAt: new Date(now).toISOString(), endAt: new Date(now + sec * 1000).toISOString(), durationSec: sec, answers: {}, seen: {}, analysed: {}, endedAt: null };
     t.attempts = [...(t.attempts || []), a];
     this.saveTest(t);
     return a;
@@ -99,6 +99,15 @@ class Store {
     if (!t.questions.some((q) => q.n === n)) throw new Error('No question ' + n);
     if (answer) a.answers[n] = String(answer).slice(0, 40); else delete a.answers[n];
     if (answer && seen) a.seen[n] = true; else delete a.seen[n];
+    this.saveTest(t);
+    return a;
+  }
+
+  /** Question n was analysed during this attempt; first: it had never been analysed before. */
+  markAnalysed(id, aid, n, first = false) {
+    const { t, a } = this._attempt(id, aid);
+    if (a.endedAt || a.analysed?.[n]) return a;
+    a.analysed = { ...(a.analysed || {}), [n]: first ? 'first' : true };
     this.saveTest(t);
     return a;
   }

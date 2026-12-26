@@ -431,11 +431,29 @@ module.exports = async function e2e({ importer, store, getWin }) {
       await key('b'); await key('s');
       assert.strictEqual(await js(`document.getElementById('mark-verdict').textContent`), '✓ Right');
       await shot('attempt-shown');
-      await key('q'); await sleep(400);
+      // The question list is pinned beside the question: it doesn't cover it, and clicks, Esc or Q don't hide it.
+      const pin = () => js(`(() => { const d = document.getElementById('qdrawer').getBoundingClientRect(), m = document.querySelector('.qpage').getBoundingClientRect(); return { open: document.getElementById('qdrawer').classList.contains('open'), beside: m.right <= d.left + 1, left: m.left, gap: innerWidth - d.right }; })()`);
+      await js(`document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`); await key('q'); await sleep(500);
+      assert.deepStrictEqual(await pin(), { open: true, beside: true, left: 0, gap: 0 }, 'question list pinned, page edge to edge');
+      // Also with the student's own layout (chosen in the panel checks above) on a small screen.
+      const own = await js(`localStorage.getItem('jta-panel-layout')`);
+      for (const [w, h, mine] of [[1366, 768, true], [1366, 768, false], [1920, 1080, false]]) {
+        win.setContentSize(w, h); await sleep(300);
+        await js(`${mine ? `localStorage.setItem('jta-panel-layout', ${JSON.stringify(own)})` : `localStorage.removeItem('jta-panel-layout')`}; route()`); await sleep(500);
+        await key('s'); await shot('attempt-pinned-' + w + (mine ? '-own' : ''));
+        assert.ok(await js(`(() => { const m = document.getElementById('markrow').getBoundingClientRect(), p = document.querySelector('[data-panel="question"]').getBoundingClientRect(); return m.top >= p.top && m.bottom <= p.bottom + 1; })()`), `marking row in view at ${w}`);
+        const fit = await js(`({ x: document.documentElement.scrollWidth <= innerWidth, y: document.querySelector('.side').getBoundingClientRect().bottom <= innerHeight + 1, img: document.querySelector('.qimgs .qimg').getBoundingClientRect().height, cut: [...document.querySelectorAll('.an-col, .an-foot')].filter((e) => e.scrollWidth > e.clientWidth + 1).length })`);
+        assert.ok(fit.x && fit.y && !fit.cut && fit.img > 80, `fits at ${w}: ${JSON.stringify(fit)}`);
+      }
+      win.setContentSize(1360, 880); await sleep(300);
       assert.deepStrictEqual(await js(`[...document.querySelectorAll('#qd-grid .qchip.answered')].map((x) => +x.getAttribute('href').split('attempt/')[1])`), [1, 2, 3], 'question list shows answered ones');
       assert.strictEqual(await js(`document.querySelector('#qdrawer [data-st="answered"] b').textContent`), '3', 'answered count is live');
       assert.strictEqual(await js(`document.querySelectorAll('#qd-grid .qchip.correct, #qd-grid .qchip.incorrect').length`), 0, 'question list gives nothing away');
-      await shot('attempt-drawer'); await key('q'); await sleep(300);
+      
+      await js(`document.getElementById('qd-pin').click()`); await sleep(500);
+      assert.strictEqual((await pin()).open, false, 'can be unpinned');
+      await key('q'); await sleep(300); await js(`document.getElementById('qd-pin').click()`); await sleep(500);
+      assert.ok((await pin()).beside, 'and pinned again');
       assert.deepStrictEqual(att()[0].answers, { 1: 'A', 2: '13', 3: 'B' }); assert.deepStrictEqual(att()[0].seen, { 2: true });
       // A restart carries on with the same clock.
       win.webContents.reload(); await sleep(1800);
@@ -448,7 +466,7 @@ module.exports = async function e2e({ importer, store, getWin }) {
       win.setContentSize(1360, 880); await sleep(500);
       const tiles = () => js(`Object.fromEntries([...document.querySelectorAll('.tile')].map((x) => [x.querySelector('.label').textContent, x.querySelector('.value').textContent]))`);
       let T = await tiles();
-      assert.deepStrictEqual([T.Marks, T.Right, T.Wrong, T['Newly right'], T['Right so far']], ['7 / 36', '2', '1', '+2', '5 / 9'], JSON.stringify(T));
+      assert.deepStrictEqual(T, { Marks: '7 / 36', 'Questions analysed': '3 / 9' }, JSON.stringify(T));
       await shot('attempt-result');
       assert.throws(() => store.answerAttempt(t.id, att()[0].id, 4, 'A'), /ended/, 'no marking after the end');
       // Combined: Q1 stays right although it went wrong this time.
@@ -461,6 +479,8 @@ module.exports = async function e2e({ importer, store, getWin }) {
       assert.ok(/Attempt 2: A/.test(await js(`document.querySelector('.earlier').textContent`)) && await visible('.box.mine'), 'normal mode shows the later attempts');
       await js(`location.hash = '#/test/${t.id}'`); await sleep(700);
       assert.strictEqual(await js(`document.querySelector('.at-big').textContent`), '56%');
+      assert.deepStrictEqual(await js(`[...document.querySelectorAll('#attempt-rows tbody tr')].map((r) => r.children[2].textContent)`), ['4 of 9', '3 of 9'], 'only analysed counts per attempt');
+      assert.ok(!/right|wrong/i.test(await js(`document.getElementById('attempt-rows').textContent`)), 'no right/wrong counts per attempt');
       await js(`document.getElementById('attempts-card').scrollIntoView()`); await sleep(200); await shot('attempt-progress');
       // End attempt asks first. An attempt whose time ran out while the app was closed is finished on start.
       await js(`document.querySelector('[data-new-attempt]').click()`); await sleep(200); await js(`document.getElementById('at-go').click()`); await sleep(1200);

@@ -70,7 +70,7 @@ h3 { font-size: 14px; }
 .topbar nav a:hover { background: var(--surface-2); }
 .topbar nav a.active { background: var(--accent-soft); color: var(--accent); }
 
-main { padding: 24px; max-width: 1400px; margin: 0 auto; }
+main { padding: 16px 12px; }
 
 /* ---------- basics ---------- */
 .btn {
@@ -248,6 +248,20 @@ table.data tr.click:hover td { background: var(--surface-2); }
 .em.incorrect b { color: var(--incorrect-text); }
 .qchip.answered { background: var(--accent); color: var(--accent-text); }
 .qchip .eye { position: absolute; bottom: -4px; right: -3px; font-size: 11px; }
+/* In an attempt the reveal button sits under the marking row. In a small panel the question keeps its
+   size and the panel scrolls, with the marking row always in view. */
+.minefoot { display: flex; justify-content: flex-end; margin-top: 8px; flex-shrink: 0; }
+.qpage.attempt .qcols > [data-panel="question"] { overflow-y: auto; }
+.qpage.attempt [data-panel="question"] .qimgs { min-height: 130px; }
+.qpage.attempt .markrow { position: sticky; bottom: -14px; z-index: 2; background: var(--surface); padding: 6px 0; margin-top: 6px; }
+/* The question list pinned beside the question during an attempt. */
+.nav-pinned main { margin-right: 272px; }
+.nav-pinned .qdrawer { top: 57px; width: 272px; z-index: 5; box-shadow: none; }
+.nav-pinned .qd-edge, .nav-pinned #qd-close { display: none; }
+.nav-pinned .qd-head { padding: 10px 10px 8px 14px; }
+.nav-pinned .qd-filters { padding: 0 14px 8px; gap: 6px 8px; }
+.nav-pinned .qd-grid { padding: 12px 14px; }
+.nav-pinned .qd-chips { grid-template-columns: repeat(5, 1fr); }
 .at-progress { display: flex; align-items: center; gap: 16px; margin-bottom: 12px; }
 .at-big { font-size: 30px; font-weight: 800; color: var(--accent); }
 .at-up { color: var(--correct-text); }
@@ -339,7 +353,8 @@ table.data tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); font
    Row 2: my analysis in four compact columns, with Prev / Mark analysed / Next on its title row. */
 @media (min-width: 1200px) and (min-height: 600px) {
   body:has(.qpage) { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
-  main:has(> .qpage) { max-width: 2200px; width: 100%; flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 12px 24px 16px; }
+  main:has(> .qpage) { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 10px 0 0; }
+  main:has(> .qpage) > .qnav { padding: 0 12px; }
   .qnav { margin-bottom: 10px; }
   .qnav .top-nav { display: none; }
   .qpage { flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 14px; align-items: stretch; }
