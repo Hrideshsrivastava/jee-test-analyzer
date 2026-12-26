@@ -9,7 +9,7 @@ contextBridge.exposeInMainWorld('api', {
     save: call('tests:save'), updateQuestion: call('tests:updateQuestion'), remove: call('tests:delete'),
     redetect: call('tests:redetect'), renameSubject: call('tests:renameSubject'),
   },
-  attempts: { start: call('attempt:start'), answer: call('attempt:answer'), finish: call('attempt:finish'), active: call('attempt:active'), lock: call('attempt:lock') },
+  attempts: { start: call('attempt:start'), answer: call('attempt:answer'), analysed: call('attempt:analysed'), finish: call('attempt:finish'), active: call('attempt:active'), lock: call('attempt:lock') },
   attachments: { add: call('att:add'), update: call('att:update'), remove: call('att:remove') },
   importer: {
     start: call('import:start'), cancel: call('import:cancel'), show: call('import:show'),

@@ -88,6 +88,11 @@ function attemptSummary(t) {
   return { rows, combined: { grades: combined, c }, done, total: qs.length, max: qs.reduce((s, q) => s + mark(q, 'correct'), 0), hasMarks: qs.some((q) => q.marks != null) };
 }
 
+/** How many questions were analysed in one attempt: marked, solution opened, or notes / Mark analysed.
+    For the test itself: analysed outside the attempts. */
+const analysedIn = (t, r, qs = t.questions) => qs.filter((q) => (r.a
+  ? r.a.answers[q.n] || r.a.analysed?.[q.n]
+  : isAnalysed(q) && !(t.attempts || []).some((a) => a.analysed?.[q.n] === 'first'))).length;
 const GRADE_LABEL = { correct: 'Right', incorrect: 'Wrong', partial: 'Partly right', skipped: 'Not marked', review: 'Marked for review', nokey: 'No answer key' };
 const donePct = (s) => pct(s.done.size, s.total);
 
@@ -104,10 +109,9 @@ function attemptsCardHtml(t) {
       <a class="btn sm" href="#/test/${t.id}/result/all">See combined</a>
     </div>
     <div class="at-scroll"><table class="data" id="attempt-rows">
-      <thead><tr><th>Attempt</th><th>Date</th><th class="n">Right</th><th class="n">Wrong</th><th class="n">Not marked</th>${s.hasMarks ? '<th class="n">Marks</th>' : ''}<th class="n">Newly right</th><th class="n">Right so far</th><th></th></tr></thead>
+      <thead><tr><th>Attempt</th><th>Date</th><th class="n">Questions analysed</th><th></th></tr></thead>
       <tbody>${s.rows.map((r) => `<tr class="click" data-result="${r.key}">
-        <td><b>${r.label}</b></td><td>${esc(fmtDate(r.date))}</td><td class="n">${r.c.correct}</td><td class="n">${r.c.incorrect}</td><td class="n">${r.c.skipped + r.c.review}</td>
-        ${s.hasMarks ? `<td class="n">${r.marks}</td>` : ''}<td class="n">${r.no === 1 ? '—' : `<b class="at-up">+${r.fresh.length}</b>`}</td><td class="n"><b>${r.total}</b> (${pct(r.total, s.total)}%)</td>
+        <td><b>${r.label}</b></td><td>${esc(fmtDate(r.date))}</td><td class="n"><b>${analysedIn(t, r)}</b> of ${s.total}</td>
         <td class="n"><a href="#/test/${t.id}/result/${r.key}">Open →</a></td></tr>`).join('')}</tbody></table></div>
   </div>`;
 }
@@ -211,6 +215,11 @@ const attemptRun = (() => {
   setInterval(tick, 500);
   return {
     begin, finish, current: () => cur,
+    analysed(n, first) {
+      if (!cur || cur.ending || cur.a.analysed?.[n]) return;
+      cur.a.analysed = { ...(cur.a.analysed || {}), [n]: first ? 'first' : true };
+      api.attempts.analysed(cur.testId, cur.a.id, n, first).catch((e) => toast('Not saved: ' + e.message));
+    },
     /** Where the router must stay while an attempt runs (null: anywhere). */
     guard(hash) {
       if (!cur || cur.ending) return null;
@@ -335,27 +344,23 @@ async function viewResult(id, key) {
 
   $view.innerHTML = `
     <div class="page-head"><a class="btn ghost" href="#/test/${id}">← ${esc(t.name)}</a><h1>${r.label}</h1>
-      ${notRight.length ? `<button class="btn primary" id="go-wrong">Go through the ${notRight.length} not right →</button>` : ''}</div>
+      ${notRight.length ? `<button class="btn primary" id="go-wrong">Go through the ${all ? `${notRight.length} ` : 'ones '}not right →</button>` : ''}</div>
     <div class="chips" id="res-tabs" style="margin-bottom:16px"><a class="chip ${all ? 'on' : ''}" href="#/test/${id}/result/all">Combined</a>${s.rows.map((x) => `<a class="chip ${x.key === key ? 'on' : ''}" href="#/test/${id}/result/${x.key}">${x.label}</a>`).join('')}</div>
     <div class="tiles">
       ${all ? tile('Completed', `${donePct(s)}%`, `${s.done.size} of ${s.total} questions right`)
         : s.hasMarks ? tile('Marks', `${r.marks} <span class="muted" style="font-size:15px">/ ${s.max}</span>`, r.no > 1 ? `${first.marks} in the test (${r.marks - first.marks >= 0 ? '+' : '−'}${Math.abs(r.marks - first.marks)})` : 'from site marks') : ''}
-      ${tile('Right', r.c.correct, !all && r.no > 1 ? `${first.c.correct} in the test` : '', 'correct')}
-      ${tile('Wrong', r.c.incorrect, !all && r.no > 1 ? `${first.c.incorrect} in the test` : '', 'incorrect')}
-      ${r.c.partial ? tile('Partly right', r.c.partial) : ''}
-      ${tile('Not marked', r.c.skipped + r.c.review)}
-      ${!all && r.no > 1 ? tile('Newly right', `+${r.fresh.length}`, 'never right before', 'correct') + tile('Right so far', `${r.total} <span class="muted" style="font-size:15px">/ ${s.total}</span>`, `${pct(r.total, s.total)}% completed`) : ''}
-      ${r.a ? tile('Time used', fmtTime(Math.max(0, Math.round((Date.parse(r.a.endedAt) - Date.parse(r.a.startedAt)) / 1000))), `of ${fmtTime(r.a.durationSec)}`) : ''}
+      ${all ? tile('Right', r.c.correct, '', 'correct') + tile('Wrong', r.c.incorrect, '', 'incorrect') + (r.c.partial ? tile('Partly right', r.c.partial) : '') + tile('Not marked', r.c.skipped + r.c.review)
+        : tile('Questions analysed', `${analysedIn(t, r)} <span class="muted" style="font-size:15px">/ ${s.total}</span>`)}
     </div>
     ${seen ? `<p class="muted small">${seen} of your answers ${seen === 1 ? 'was' : 'were'} marked after the right answer was on screen. ${seen === 1 ? 'It is' : 'They are'} counted, and shown with 👁 below.</p>` : ''}
     <div class="card" style="margin-bottom:16px"><h2 style="margin-bottom:10px">Subject-wise</h2><table class="data">
-      <thead><tr><th>Subject</th><th class="n">Qs</th><th class="n">Right</th><th class="n">Wrong</th><th class="n">Not marked</th>${s.hasMarks && !all ? '<th class="n">Marks</th>' : ''}${all || r.no > 1 ? '<th class="n">Right in the test</th>' : ''}</tr></thead>
-      <tbody>${subjects.map((x) => { const l = qs.filter((q) => subjectOf(q) === x); return `<tr><td>${esc(x)}</td><td class="n">${l.length}</td><td class="n">${num(l, 'correct')}</td><td class="n">${num(l, 'incorrect')}</td><td class="n">${num(l, 'skipped') + num(l, 'review')}</td>${s.hasMarks && !all ? `<td class="n">${marksOf(l)}</td>` : ''}${all || r.no > 1 ? `<td class="n">${l.filter((q) => first.grades.get(q.n) === 'correct').length}</td>` : ''}</tr>`; }).join('')}</tbody></table></div>
+      <thead><tr><th>Subject</th><th class="n">Qs</th>${all ? '<th class="n">Right</th><th class="n">Wrong</th><th class="n">Not marked</th><th class="n">Right in the test</th>' : `<th class="n">Analysed</th>${s.hasMarks ? '<th class="n">Marks</th>' : ''}`}</tr></thead>
+      <tbody>${subjects.map((x) => { const l = qs.filter((q) => subjectOf(q) === x); return `<tr><td>${esc(x)}</td><td class="n">${l.length}</td>${all ? `<td class="n">${num(l, 'correct')}</td><td class="n">${num(l, 'incorrect')}</td><td class="n">${num(l, 'skipped') + num(l, 'review')}</td><td class="n">${l.filter((q) => first.grades.get(q.n) === 'correct').length}</td>` : `<td class="n">${analysedIn(t, r, l)}</td>${s.hasMarks ? `<td class="n">${marksOf(l)}</td>` : ''}`}</tr>`; }).join('')}</tbody></table></div>
     <div class="card"><div class="row" style="margin-bottom:14px"><h2 class="grow">Questions</h2><div class="chips" id="res-filter"></div></div><div id="res-grid"></div></div>`;
 
   const shown = () => qs.filter((q) => !f || (f === 'fresh' ? r.fresh.includes(q.n) : r.grades.get(q.n) === f));
   const draw = () => {
-    document.getElementById('res-filter').innerHTML = FILTERS.map(([k, l]) => `<button class="chip ${k === f ? 'on' : ''}" data-f="${k}">${l} · ${k === '' ? qs.length : k === 'fresh' ? r.fresh.length : r.c[k]}</button>`).join('');
+    document.getElementById('res-filter').innerHTML = FILTERS.map(([k, l]) => `<button class="chip ${k === f ? 'on' : ''}" data-f="${k}">${l}${all ? ` · ${k === '' ? qs.length : r.c[k]}` : ''}</button>`).join('');
     document.getElementById('res-grid').innerHTML = subjects.map((x) => ({ x, l: shown().filter((q) => subjectOf(q) === x) })).filter((g) => g.l.length).map((g) => `<div class="qgroup">${subjects.length > 1 ? `<h3>${esc(g.x)}</h3>` : ''}<div class="qgrid">${g.l.map((q) => { const k = r.grades.get(q.n); return `<a class="qchip ${k === 'nokey' ? 'skipped' : k}" data-n="${q.n}" href="#/test/${id}/q/${q.n}" title="Q${q.n} · ${GRADE_LABEL[k]}">${q.n}${r.a?.seen[q.n] ? '<span class="eye">👁</span>' : ''}</a>`; }).join('')}</div></div>`).join('');
   };
   draw();
