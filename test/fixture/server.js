@@ -118,11 +118,59 @@ fetch('/api/flags').then(() => fetch('/api/test-meta')).then(() => fetch('/api/t
 });
 </script></body></html>`;
 
+// A test whose questions, options and solutions are typed (HTML + MathJax formulas) instead of
+// images. As on the real page: options are numbered, the chosen one is only named in
+// screen-reader text, the solution block comes after the content root, and MathJax draws the
+// formulas a moment after the text appears.
+const TYPED = [
+  { type: 'Single', status: 'Correct', mine: 2, right: '2', subject: 'Physics', q: 'The speed [[v]] of a made-up trolley is found from distance [[d]] and time [[t]]. The percentage error in speed is', opts: ['[[1%]]', '[[2%]]', '[[3%]]', '[[4%]]'], sol: '<p>(2) Errors add up for a quotient:</p><p>[[Δv/v = Δd/d + Δt/t]]</p>' },
+  // Same opening as Q4. Its solution mixes text with a figure: both must be in the picture.
+  { type: 'Single', status: 'Incorrect', mine: 3, right: '1', subject: 'Chemistry', q: 'Consider the following statements about an invented gas kept in a closed container: it is ideal. Pick the right one.', opts: ['one', 'two', 'three', 'four'], sol: '<p>(1) See the figure.</p><p><img src="/img/FIGURE"></p><p>So [[PV = nRT]].</p>' },
+  // Taller than the window.
+  { type: 'Numerical', status: 'Skipped', right: '13 ~ 13', subject: 'Mathematics', q: 'Find the value of [[x]] in this placeholder equation with a long answer.', sol: Array.from({ length: 60 }, (_, i) => '<p>Step ' + (i + 1) + ': [[x = ' + i + ']]</p>').join('') },
+  { type: 'Multiple', status: 'Skipped, Under review', right: '1, 3', subject: 'Chemistry', q: 'Consider the following statements about an invented gas kept in a closed container: it is real. Pick all that apply.', opts: ['one', 'two', 'three', 'four'], sol: '<p>(1, 3) By definition.</p>' },
+].map((q, i) => ({ ...q, n: i + 1, sol: q.sol.replace('FIGURE', index[1].s + '.png') }));
+const typedData = () => ({ data: { testName: 'Typed Mock Test', questions: TYPED.map((q, i) => ({
+  _id: 'b'.repeat(23) + i, subject: { name: q.subject }, chapter: { name: q.subject + ' typed chapter' },
+  question: { en: '<p>' + q.q.replace(/\[\[(.*?)\]\]/g, '<math><mi>$1</mi></math>&nbsp;') + '</p>' }, solution: { en: q.sol },
+})) } });
+const typedPage = () => `<!doctype html><html><head><meta charset="utf-8"><title>Solutions</title>
+<style>html,body{height:100%;margin:0;overflow:hidden} .sr-only,.MJX_Assistive_MathML{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)} #questionDescriptionSection{height:73vh;overflow-y:scroll} .mjx-chtml{font-size:117%;font-style:italic}</style></head>
+<body><div id="root">Loading…</div><script>
+const QS = ${JSON.stringify(TYPED).replace(/</g, '\\u003c')}; let cur = 1;
+const math = (h) => h.replace(/\\[\\[(.*?)\\]\\]/g, '<script type="math/mml">$1<\\/script>');
+const html = (h) => '<span><span style="display:block"><div class="htmlContent-AM4a6a">' + math(h) + '</div></span></span>';
+function typeset() {
+  document.querySelectorAll('script[type^="math/"]').forEach((s) => {
+    if (s.previousElementSibling && /MathJax/.test(s.previousElementSibling.className)) return;
+    s.insertAdjacentHTML('beforebegin', '<span class="MathJax_Preview"></span><span class="mjx-chtml MathJax_CHTML"><span class="mjx-math" aria-hidden="true">' + s.textContent + '</span><span class="MJX_Assistive_MathML"><math><mi>' + s.textContent + '</mi></math></span></span>');
+  });
+}
+function render() {
+  const q = QS[cur - 1], st = q.status.split(',')[0];
+  const chip = (t) => '<div class="h-10 rounded-3xl px-3"><span><span class="flex">' + t + '</span></span></div>';
+  const opts = q.opts ? q.opts.map((o, k) => '<div id="solution-question-option-' + k + '" class="flex border text-lg"><div class="flex"><div><span><span class="sr-only">Option </span>' + (k + 1) + (q.mine === k + 1 ? '<span class="sr-only">, Your answer, ' + st.toLowerCase() + ':</span>' : q.right.includes(k + 1) ? '<span class="sr-only">, Correct answer:</span>' : '') + '</span></div><div class="border-l' + (q.right.includes(k + 1) ? ' bg-[#DFF1E4]" style="background:#0f0' : '') + '">' + html('<p>' + o + '</p>') + '</div></div><div aria-hidden="true"></div></div>').join('')
+    : '<input id="solution-question-input-box" readonly disabled value="~Skipped~">';
+  document.getElementById('root').innerHTML = '<div><button id="solution-tab-item-all" aria-pressed="true" aria-label="All, 4 questions">All</button></div>' +
+    QS.map((x) => '<div id="solutionItem-' + x.n + '"><button aria-label="Question ' + x.n + ', ' + x.status + '">' + x.n + '</button></div>').join('') +
+    '<div id="questionDescriptionSection"><div class="mx-6"><div><div><div><span class="sr-only">Question </span>' + cur + '</div></div><div class="flex">' + chip('Marks:&nbsp;<span>' + (st === 'Correct' ? '+4' : st === 'Incorrect' ? '-1' : '-') + '</span>') + chip('Type:&nbsp;<span>' + q.type + '</span>') + chip('Typed topic ' + cur) + '</div></div>' +
+    '<div class="pt-3 pb-5"><div>' + html('<p>' + q.q + '</p><p>&nbsp;</p>') + '</div></div>' +
+    '<div><table><tbody><tr><td>Status</td><td><span id="solution-status-result">' + st + '</span></td></tr><tr><td>Time</td><td>4m 4s</td></tr></tbody></table><span id="solution-question-correct-answer-label">Correct Answer:&nbsp;<span>' + q.right + '</span></span></div>' +
+    '<div class="mx-5">' + opts + '</div></div>' +
+    '<div class="border-t"><div class="flex"><h3>Solution</h3><button><span>Video Solution</span></button></div><div>' + html(q.sol) + '</div></div></div>';
+  setTimeout(typeset, 500);
+  document.querySelectorAll('[id^="solutionItem-"] button').forEach((b) => b.onclick = () => { cur = +b.textContent; setTimeout(render, 200); });
+}
+fetch('/api/typed').then((r) => r.json()).then(() => setTimeout(render, 200));
+</script></body></html>`;
+
 function start(port = 4567) {
   const server = http.createServer((req, res) => {
     const origin = `http://${req.headers.host}`;
     const u = new URL(req.url, origin);
     if (u.pathname === '/solutions') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(page(origin)); }
+    if (u.pathname === '/typed') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(typedPage()); }
+    if (u.pathname === '/api/typed') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(typedData())); }
     if (u.pathname === '/api/flags') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(FLAGS)); }
     if (u.pathname === '/api/test-meta') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(metaData())); }
     if (u.pathname === '/api/test-solutions') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(apiData(origin))); }

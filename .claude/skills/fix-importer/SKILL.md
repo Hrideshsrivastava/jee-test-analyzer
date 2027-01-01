@@ -31,6 +31,9 @@ description: Fix JEE Test Analyzer's Physics Wallah import when it breaks or rea
 | Status | `#solution-status-result` |
 | Correct answer | `#solution-question-correct-answer-label` (range "13 ~ 13" → "13") |
 | Student's answer | `#solution-question-input-box` ("~Skipped~" → none) |
+| Typed tests: option | `#solution-question-option-N`; label and "Your answer, correct" are in its `.sr-only` text |
+| Typed tests: text/formulas | `[class*="htmlContent"]` (MathJax); saved as one picture by `cleanView` + CDP screenshot |
+| Solution block | the `h3` "Solution" block, inside the content root or right after it |
 | Marks / Type / topic | header `div[class*="rounded-3xl"]` chips: "Marks: x", "Type: x", topic |
 
 ## Diagnose
@@ -57,6 +60,7 @@ description: Fix JEE Test Analyzer's Physics Wallah import when it breaks or rea
 1. **Reproduce in the fixture first.** Change `test/fixture/server.js` so it serves the new
    shape (DOM in `page()`, JSON in `/api/test-meta`, `/api/test-solutions`, `/api/flags`),
    using made-up names and IDs (never the student's real data). Confirm `npm test` fails.
+   `/solutions` is the image-based page, `/typed` the one with typed questions and formulas.
 2. Fix `page-reader.js`, `importer.js` or `subjects.js`.
 3. Add or adjust assertions in `test/e2e.js` (import checks near the top, re-detect checks
    after), run `npm test` until it passes, and look at `test/output/question.png`.
