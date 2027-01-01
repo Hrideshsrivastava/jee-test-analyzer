@@ -9,6 +9,9 @@
  *   - solution image:   img[alt^="Solution"]
  *   - status / answers: #solution-status-result, #solution-question-correct-answer-label,
  *                       #solution-question-input-box
+ * Some tests have typed questions instead of images: the question, options
+ * (#solution-question-option-N) and solution are HTML with MathJax formulas, inside
+ * [class*="htmlContent"]. Those are saved as one clean picture each (see cleanView).
  * Everything is defensive so small layout changes degrade gracefully instead of failing.
  */
 (function () {
@@ -66,6 +69,17 @@
     return el && el.parentElement === container ? el : null;
   }
 
+  // The solution block sits inside the content root on some tests and after it on others.
+  const SOL_IMG = 'img[alt^="Solution" i], img[alt*="solution" i]';
+  function solutionBlockEl() {
+    const root = contentRoot();
+    if (!root) return null;
+    const section = root.parentElement;
+    const at = [...section.querySelectorAll('h1,h2,h3,h4')].find((h) => /^solution$/i.test(clean(h.textContent)))
+      || [...section.querySelectorAll(SOL_IMG)].find((i) => !/^question/i.test(i.alt));
+    return at ? topChild(at, root.contains(at) ? root : section) : null;
+  }
+
   function imgInfo(img) {
     return {
       src: abs(img.currentSrc || img.src),
@@ -88,6 +102,122 @@
     const m = clean(s).match(/^(-?[\d.]+)\s*~\s*(-?[\d.]+)$/);
     if (!m) return clean(s);
     return m[1] === m[2] ? m[1] : `${m[1]} – ${m[2]}`;
+  }
+
+  // ---- typed (HTML + MathJax) content
+  const HTML_CONTENT = '[class*="htmlContent"]';
+  const MATH = '.MathJax, .MathJax_CHTML, .MathJax_SVG, .MathJax_Display, mjx-container, .katex, math';
+  const NOT_SHOWN = 'script, style, button, .sr-only, .MathJax_Preview, .MJX_Assistive_MathML, mjx-assistive-mml, .katex-mathml';
+
+  // Text as the student sees it (formulas once, no screen-reader text). prose: leave formulas out.
+  function typedText(el, prose = false) {
+    if (!el) return '';
+    const c = el.cloneNode(true);
+    c.querySelectorAll(NOT_SHOWN + (prose ? ', ' + MATH : '')).forEach((e) => e.remove());
+    c.querySelectorAll('p, div, br, li, tr').forEach((e) => e.append(' '));
+    return clean(c.textContent);
+  }
+  function isTyped(block, knownImgs) {
+    return !!block && [...block.querySelectorAll(HTML_CONTENT)].some((h) => typedText(h) || h.querySelector(MATH)
+      || [...h.querySelectorAll('img')].some((i) => !knownImgs.has(i)));
+  }
+  // False while MathJax still has formulas to draw, or a picture inside the text is loading.
+  function typedReady(el) {
+    if (!el) return true;
+    const mathPending = [...el.querySelectorAll('script[type^="math/"]')].some((s) => {
+      const p = s.previousElementSibling;
+      return !p || !/MathJax(?!_Preview)/.test(p.getAttribute('class') || '') || /Processing/.test(p.getAttribute('class') || '');
+    }) || [...el.querySelectorAll('math')].some((m) => !m.closest('.MJX_Assistive_MathML, mjx-assistive-mml, .katex-mathml, [class*="MathJax"]'));
+    return !mathPending && [...el.querySelectorAll('img')].every((i) => i.complete && i.naturalWidth > 0);
+  }
+
+  const typedOptionEls = (root) => [...root.querySelectorAll('[id^="solution-question-option-"]')].filter((e) => /-\d+$/.test(e.id));
+  // The option's own label ("2"), its content, and the state the page tells screen readers
+  // ("Your answer, correct").
+  function typedOption(el) {
+    const sr = [...el.querySelectorAll('.sr-only')];
+    const labelEl = sr[0] ? sr[0].parentElement : null;
+    const content = el.querySelector(HTML_CONTENT) || [...el.querySelectorAll('img')].find((i) => !i.closest('[aria-hidden="true"]')) || null;
+    const label = (labelEl ? typedText(labelEl) : '').replace(/[().\s]/g, '') || String(parseInt(el.id.match(/\d+$/)[0], 10) + 1);
+    const state = clean(sr.map((e) => e.textContent).join(' '));
+    return { label, content, state };
+  }
+  function readTypedOptions(root) {
+    return typedOptionEls(root).map((el) => {
+      const { label, content, state } = typedOption(el);
+      const img = content && (content.matches('img') ? content : content.querySelector('img'));
+      const selected = /your (answer|choice|option)|you (marked|selected)|\bselected\b/i.test(state) && !/not (your|selected)/i.test(state);
+      const wrong = /incorrect|wrong/i.test(state);
+      return { label, text: (content ? typedText(content) : typedText(el)).slice(0, 300), img: img ? abs(img.src) : null, selected, correct: !wrong && /correct|right/i.test(state), wrong };
+    });
+  }
+
+  // A clean copy of the typed question (with its options) or solution, laid over the page for one
+  // picture. It shows none of the page's answer highlighting, so a retake doesn't give it away.
+  const CLEAN_ID = '__jta_clean__';
+  function clearClean() { document.getElementById(CLEAN_ID)?.remove(); }
+  function cleanView(which) {
+    clearClean();
+    const root = contentRoot();
+    if (!root) return false;
+    const copy = (el) => {
+      const c = el.cloneNode(true);
+      c.querySelectorAll(NOT_SHOWN).forEach((e) => e.remove());
+      [c, ...c.querySelectorAll('[id]')].forEach((e) => e.removeAttribute('id'));
+      // Even spacing whatever the page's styles are; empty paragraphs are just gaps.
+      c.querySelectorAll('p').forEach((p) => { if (!typedText(p) && !p.querySelector('img, svg, table, ' + MATH)) p.remove(); else p.style.margin = '0 0 8px'; });
+      [c, ...c.querySelectorAll('img')].forEach((i) => { if (i.tagName === 'IMG') { i.loading = 'eager'; i.style.maxWidth = '100%'; } });
+      return c;
+    };
+    const box = document.createElement('div');
+    box.id = CLEAN_ID;
+    box.style.cssText = `position:absolute;left:0;top:0;width:720px;box-sizing:border-box;padding:16px 20px;background:#fff;color:#111;z-index:2147483647;font-size:17px;line-height:1.6;font-family:${getComputedStyle(document.body).fontFamily}`;
+    if (which === 'question') {
+      const block = questionBlockOf(root);
+      if (!block) return false;
+      box.append(copy(block));
+      for (const el of typedOptionEls(root)) {
+        const { label, content } = typedOption(el);
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;gap:12px;align-items:flex-start;margin-top:12px';
+        const l = document.createElement('div');
+        l.style.cssText = 'flex:none;min-width:30px;font-weight:600';
+        l.textContent = `(${label})`;
+        const body = document.createElement('div');
+        body.style.cssText = 'flex:1;min-width:0';
+        if (content) body.append(copy(content)); else body.textContent = typedText(el).replace(label, '').trim();
+        row.append(l, body); box.append(row);
+      }
+    } else {
+      const block = solutionBlockEl();
+      if (!block) return false;
+      const c = copy(block);
+      [...c.querySelectorAll('h1,h2,h3,h4')].filter((h) => /^solution$/i.test(clean(h.textContent))).forEach((h) => h.remove());
+      c.style.cssText += ';padding:0;margin:0;border:0';
+      box.append(c);
+    }
+    document.documentElement.append(box);
+    return true;
+  }
+  // Size of the clean copy in page coordinates, once its pictures are loaded.
+  function cleanRect() {
+    const box = document.getElementById(CLEAN_ID);
+    if (!box) return null;
+    box.style.width = Math.ceil(Math.max(box.offsetWidth, box.scrollWidth)) + 'px'; // wide formulas or tables
+    box.style.height = 'auto';
+    box.style.height = Math.ceil(Math.max(box.getBoundingClientRect().height, box.scrollHeight)) + 'px'; // whole pixels: no page showing at the edge
+    const r = box.getBoundingClientRect();
+    return {
+      x: Math.max(0, r.left + window.scrollX), y: Math.max(0, r.top + window.scrollY),
+      width: r.width, height: r.height,
+      dpr: window.devicePixelRatio || 1, ready: [...box.querySelectorAll('img')].every((i) => i.complete),
+    };
+  }
+
+  // The question's own block: the one holding its image, else the one right after the header.
+  function questionBlockOf(root) {
+    const qImg = root.querySelector('img[alt^="Question" i]');
+    return qImg ? topChild(qImg, root) : (root.firstElementChild ? root.firstElementChild.nextElementSibling : null);
   }
 
   function readOptions(region) {
@@ -139,11 +269,10 @@
 
     const qImgs = [...root.querySelectorAll('img[alt^="Question" i]')];
     const qImgSet = new Set(qImgs);
-    let sImgs = [...root.querySelectorAll('img[alt^="Solution" i], img[alt*="solution" i]')].filter((i) => !qImgSet.has(i));
+    let sImgs = [...root.parentElement.querySelectorAll(SOL_IMG)].filter((i) => !qImgSet.has(i));
 
     // Blocks (direct children of the content root)
-    const solHeading = [...root.querySelectorAll('h1,h2,h3,h4')].find((h) => /^solution$/i.test(clean(h.textContent)));
-    const solutionBlock = solHeading ? topChild(solHeading, root) : (sImgs[0] ? topChild(sImgs[0], root) : null);
+    const solutionBlock = solutionBlockEl();
     // Any image inside the solution area counts, whatever its alt text.
     if (solutionBlock) sImgs = [...new Set([...sImgs, ...[...solutionBlock.querySelectorAll('img')].filter((i) => !qImgSet.has(i) && !i.closest('button'))])];
     // Make lazy images load now instead of waiting to be scrolled to (also data-src style lazy loaders).
@@ -157,7 +286,7 @@
     const statusBlock = statusEl ? topChild(statusEl, root) : null;
 
     const kids = [...root.children];
-    const qi = kids.indexOf(questionBlock), si = solutionBlock ? kids.indexOf(solutionBlock) : kids.length;
+    const qi = kids.indexOf(questionBlock), si = kids.includes(solutionBlock) ? kids.indexOf(solutionBlock) : kids.length;
     const answerBlocks = qi >= 0 ? kids.slice(qi + 1, si) : (statusBlock ? [statusBlock] : []);
 
     // Status / time
@@ -181,15 +310,20 @@
     let yourAnswer = input ? clean(input.value) : null;
     if (yourAnswer && /^~?skipped~?$|^~.*~$/i.test(yourAnswer)) yourAnswer = null;
 
-    const options = readOptions(answerBlocks.find((b) => b !== statusBlock) || null);
+    const typedOptions = readTypedOptions(root);
+    const options = typedOptions.length ? typedOptions : readOptions(answerBlocks.find((b) => b !== statusBlock) || null);
     if (!yourAnswer && options.some((o) => o.selected)) {
-      yourAnswer = options.map((o, i) => (o.selected ? String.fromCharCode(65 + i) : null)).filter(Boolean).join(', ');
+      yourAnswer = options.map((o, i) => (o.selected ? (o.label || String.fromCharCode(65 + i)) : null)).filter(Boolean).join(', ');
     }
 
-    const solutionText = solutionBlock
+    const questionTyped = isTyped(questionBlock, qImgSet);
+    const solutionTyped = isTyped(solutionBlock, new Set(sImgs.filter((i) => /solution/i.test(i.alt))));
+    const solutionText = solutionTyped
+      ? clean([...solutionBlock.querySelectorAll(HTML_CONTENT)].map((e) => typedText(e)).join(' '))
+      : solutionBlock
       ? clean([...solutionBlock.querySelectorAll('span, p, div')].filter((e) => !e.children.length && !e.closest('button') && !/^solution$/i.test(clean(e.textContent))).map((e) => e.textContent).join(' '))
       : '';
-    const questionText = questionBlock && !qImgs.length ? clean(questionBlock.innerText) : '';
+    const questionText = questionBlock && (questionTyped || !qImgs.length) ? typedText(questionBlock) : '';
 
     return {
       number,
@@ -205,6 +339,12 @@
       solutionImages: sImgs.map(imgInfo),
       questionText,
       solutionText,
+      // Typed (HTML + formulas) content: saved as a picture of the whole block, text and figures together.
+      questionTyped,
+      questionProse: questionTyped || !qImgs.length ? typedText(questionBlock, true) : '',
+      questionTypedReady: questionTyped && typedReady(questionBlock) && typedOptionEls(root).every(typedReady),
+      solutionTyped,
+      solutionTypedReady: solutionTyped && typedReady(solutionBlock),
       answerText: clean(answerBlocks.map((b) => b.innerText).join('\n')).slice(0, 2000),
       imagesReady: qImgs.length > 0 && qImgs.every((i) => i.complete && i.naturalWidth > 0),
       hasSolutionSection: !!solutionBlock,
@@ -212,15 +352,6 @@
       solutionHasContent: !!(solutionBlock && solutionText.replace(/loading|please wait|video solution/gi, '').trim().length > 15),
       solutionReady: sImgs.length > 0 && sImgs.every((i) => i.complete && i.naturalWidth > 0),
     };
-  }
-
-  function solutionBlockEl() {
-    const root = contentRoot();
-    if (!root) return null;
-    const solHeading = [...root.querySelectorAll('h1,h2,h3,h4')].find((h) => /^solution$/i.test(clean(h.textContent)));
-    if (solHeading) return topChild(solHeading, root);
-    const img = root.querySelector('img[alt^="Solution" i], img[alt*="solution" i]');
-    return img ? topChild(img, root) : null;
   }
 
   // One screen-high slice of the solution block, scrolled into view, for screenshots of
@@ -252,13 +383,12 @@
     const qImg = root.querySelector('img[alt^="Question" i]');
     const header = root.firstElementChild;
     const questionBlock = qImg ? topChild(qImg, root) : header?.nextElementSibling;
-    const solHeading = [...root.querySelectorAll('h1,h2,h3,h4')].find((h) => /^solution$/i.test(clean(h.textContent)));
-    const solutionBlock = solHeading ? topChild(solHeading, root) : null;
+    const solutionBlock = solutionBlockEl();
     const kids = [...root.children];
     let els = [];
     if (which === 'question') els = [questionBlock];
     else if (which === 'answer') {
-      const qi = kids.indexOf(questionBlock), si = solutionBlock ? kids.indexOf(solutionBlock) : kids.length;
+      const qi = kids.indexOf(questionBlock), si = kids.includes(solutionBlock) ? kids.indexOf(solutionBlock) : kids.length;
       els = qi >= 0 ? kids.slice(qi + 1, si) : [];
     } else if (which === 'solution') els = [solutionBlock];
     els = els.filter(Boolean);
@@ -308,5 +438,5 @@
     window.scrollTo(0, 0);
   }
 
-  window.__JTA__ = { chips, tabCounts, selectAllTab, goTo, read, blockRect, pageInfo, revealSolution, solutionSlice, scrollTop };
+  window.__JTA__ = { chips, tabCounts, selectAllTab, goTo, read, blockRect, pageInfo, revealSolution, solutionSlice, scrollTop, cleanView, cleanRect, clearClean };
 })();

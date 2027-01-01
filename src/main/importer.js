@@ -9,12 +9,13 @@
 //   off-screen. Every scrollable ancestor is scrolled and the solution put in view.
 // - 8 seconds wasn't always enough; now up to 15 per question (moving on as soon as it's in).
 // - Solutions written as text/formulas had no image, so nothing showed in the app. They are
-//   now saved as screenshots.
+//   now saved as screenshots. Tests whose questions are typed too (HTML + MathJax) get one
+//   picture of the question with its options and one of the whole solution (see typedShot).
 // - As a fallback the solution image is read from the page's own data (see netdata.js).
 const { BrowserWindow, session } = require('electron');
 const fs = require('fs');
 const path = require('path');
-const { applyMeta, isIdLike, isSlug } = require('./subjects');
+const { applyMeta, isIdLike, isSlug, textKey } = require('./subjects');
 const { NetIndex, markedToText } = require('./netdata');
 
 const SOLUTION_WAIT_MS = 15000;
@@ -152,21 +153,27 @@ class Importer {
     const ses = session.fromPartition(PARTITION);
     const questions = [];
     const net = new NetIndex(payloads);
-    let prevSig = null;
+    let prevSig = null, prevSolText = null;
     let missingSolutions = 0;
 
     for (const chip of chips) {
       if (this.cancelled) throw new Error('Import cancelled.');
       await this.exec(`__JTA__.goTo(${chip.n})`);
-      let data = null;
+      let data = null, lastTyped = null;
       const t0 = Date.now();
       while (Date.now() - t0 < 20000) {
         await sleep(250);
         const elapsed = Date.now() - t0;
         data = await this.exec('__JTA__.read()');
         if (!data || data.number !== chip.n) continue;
-        const sig = JSON.stringify(data.questionImages.map((i) => i.src));
+        const sig = JSON.stringify([data.questionImages.map((i) => i.src), data.questionTyped ? [data.questionText, data.options.map((o) => o.text)] : null]);
         if (sig === prevSig && elapsed < 3000) continue; // give the new question's images time to swap in
+        if (data.questionTyped) {
+          // Typed question: ready once its formulas are drawn and it stopped changing.
+          const settled = sig === lastTyped; lastTyped = sig;
+          if (settled && (data.questionTypedReady || elapsed > 8000)) { prevSig = sig; break; }
+          continue;
+        }
         const textOnly = !data.questionImages.length && data.questionText && elapsed > 2500;
         if (data.imagesReady || textOnly || elapsed > 15000) { prevSig = sig; break; }
       }
@@ -178,18 +185,24 @@ class Importer {
       // The solution often loads after the question (separate request / lazy on scroll / a toggle).
       // Bring it into view and give it up to 15 seconds, moving on as soon as it's there.
       let netEntry = null;
+      const findNet = () => net.find(data.questionImages.map((i) => i.src), textKey(data.questionProse));
       if (this.loadSolutions) {
         const s0 = Date.now();
-        let lastLog = 0;
+        let lastLog = 0, lastSol = null;
         while (Date.now() - s0 < SOLUTION_WAIT_MS) {
           if (this.cancelled) throw new Error('Import cancelled.');
-          if (data.solutionReady) break;
           const el = Date.now() - s0;
-          netEntry = net.find(data.questionImages.map((i) => i.src));
+          if (data.solutionTyped) {
+            // Typed solution: wait until it is this question's, fully drawn and no longer changing.
+            const settled = data.solutionText === lastSol && (data.solutionText !== prevSolText || el > 3000);
+            lastSol = data.solutionText;
+            if (settled && (data.solutionTypedReady || el > 8000)) break;
+          } else if (data.solutionReady) break;
+          netEntry = findNet();
           // Page data has the solution image, but the page isn't showing it: don't wait the full 15s.
-          if (netEntry && netEntry.solutions.length && el > 4000) break;
+          if (!data.solutionTyped && netEntry && netEntry.solutions.length && el > 4000) break;
           // A text/formula solution with no image: give images 5s to appear, then take a screenshot.
-          if (data.solutionHasContent && !data.solutionImages.length && el > 5000) break;
+          if (!data.solutionTyped && data.solutionHasContent && !data.solutionImages.length && el > 5000) break;
           if (el - lastLog > 5000 && el > 4000) { lastLog = el; this.log(`Question ${chip.n}: waiting for the solution to load…`); }
           await this.exec(`__JTA__.revealSolution(${chip.n})`).catch(() => {});
           await sleep(400);
@@ -197,7 +210,8 @@ class Importer {
           if (d2 && d2.number === chip.n) data = d2;
         }
       }
-      if (!netEntry) netEntry = net.find(data.questionImages.map((i) => i.src));
+      if (!netEntry) netEntry = findNet();
+      prevSolText = data.solutionTyped ? data.solutionText : null;
 
       const q = {
         n: chip.n,
@@ -221,7 +235,7 @@ class Importer {
         solutionText: data.solutionText,
         answerText: data.answerText,
         images: { question: [], solution: [], solutionShots: [], questionShot: null },
-        sources: { question: data.questionImages.map((i) => i.src), solution: [] },
+        sources: { question: data.questionImages.map((i) => i.src), solution: [], ...(data.questionProse ? { questionKey: textKey(data.questionProse) } : {}) },
         analysis: {},
       };
 
@@ -236,16 +250,36 @@ class Importer {
           return file;
         } catch (e) { this.log(`Question ${chip.n}: image download failed (${e.message})`); return null; }
       };
-      for (const [i, im] of data.questionImages.entries()) { const f = await grab(im.src, `q${chip.n}-${i}`); if (f) q.images.question.push(f); }
+      // One picture of a typed question or solution, however long it is.
+      const typedShot = async (which, name) => {
+        try {
+          if (!(await this.exec(`__JTA__.cleanView(${JSON.stringify(which)})`))) return null;
+          let r = null;
+          for (let i = 0; i < 20; i++) { await sleep(100); r = await this.exec('__JTA__.cleanRect()'); if (!r || r.ready) break; }
+          if (!r || r.width < 20 || r.height < 20) return null;
+          const { data: png } = await dbg.sendCommand('Page.captureScreenshot', {
+            format: 'png', captureBeyondViewport: true,
+            clip: { x: r.x, y: r.y, width: r.width, height: Math.min(r.height, 8000), scale: Math.max(1, 2 / r.dpr) },
+          });
+          const file = `${name}.png`;
+          fs.writeFileSync(path.join(imgDir, file), Buffer.from(png, 'base64'));
+          return file;
+        } catch { return null; } finally { await this.exec('__JTA__.clearClean()').catch(() => {}); }
+      };
+      if (!data.questionTyped) for (const [i, im] of data.questionImages.entries()) { const f = await grab(im.src, `q${chip.n}-${i}`); if (f) q.images.question.push(f); }
 
       // Solution: the images on the page; else the ones in the page's data; else screenshots
       // of a text/formula solution.
       if (this.loadSolutions) {
-      const domSol = data.solutionImages.filter((i) => i.complete || i.w > 0).map((i) => i.src);
-      const solSrcs = domSol.length ? domSol : (netEntry ? netEntry.solutions : []);
+      const domSol = data.solutionTyped ? [] : data.solutionImages.filter((i) => i.complete || i.w > 0).map((i) => i.src);
+      if (data.solutionTyped || (data.solutionHasContent && !domSol.length && !netEntry?.solutions.length)) {
+        const f = await typedShot('solution', `ss${chip.n}-0`);
+        if (f) q.images.solutionShots.push(f);
+      }
+      const solSrcs = q.images.solutionShots.length ? [] : domSol.length ? domSol : (netEntry ? netEntry.solutions : []);
       q.sources.solution = solSrcs;
       for (const [i, src] of solSrcs.entries()) { const f = await grab(src, `s${chip.n}-${i}`); if (f) q.images.solution.push(f); }
-      if (!q.images.solution.length && data.solutionHasContent) {
+      if (!q.images.solution.length && !q.images.solutionShots.length && (data.solutionHasContent || data.solutionTyped)) {
         for (let i = 0; i < 4; i++) {
           const sl = await this.exec(`__JTA__.solutionSlice(${i})`).catch(() => null);
           if (!sl) break;
@@ -266,6 +300,8 @@ class Importer {
       // The student's marked answer from page data, if the page didn't show it in a readable way.
       if (!q.yourAnswer && netEntry && netEntry.marked !== undefined) {
         q.yourAnswer = markedToText(netEntry.marked, netEntry.record, /numer|integer|decimal/i.test(q.type || ''));
+        // Options numbered 1-4 on the page: use the same numbers as the correct answer.
+        if (q.yourAnswer && /^[A-J](, [A-J])*$/.test(q.yourAnswer)) q.yourAnswer = q.yourAnswer.split(', ').map((l) => q.options[l.charCodeAt(0) - 65]?.label || l).join(', ');
       }
       await this.exec('__JTA__.scrollTop()').catch(() => {});
 
@@ -282,7 +318,7 @@ class Importer {
           return file;
         } catch { return null; }
       };
-      if (!q.images.question.length) q.images.questionShot = await shot('question', `qs${chip.n}`);
+      if (!q.images.question.length) q.images.questionShot = (await typedShot('question', `qs${chip.n}`)) || (await shot('question', `qs${chip.n}`));
 
       questions.push(q);
       this.log(`Question ${chip.n} saved (${q.status}${q.images.solution.length || q.images.solutionShots.length ? ', with solution' : ''}).`, { phase: 'reading', total: chips.length, done: questions.length });

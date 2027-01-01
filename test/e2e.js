@@ -9,6 +9,49 @@ const fixture = require('./fixture/server');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// A test with typed questions, options and solutions (HTML + formulas, no images).
+async function typedChecks({ importer, store, win, out }) {
+  const { nativeImage } = require('electron');
+  const js = (c) => win.webContents.executeJavaScript(c);
+  const t0 = Date.now();
+  const r = await importer.run('http://127.0.0.1:4567/typed');
+  const t = store.getTest(r.id), q = t.questions;
+  const pic = (f) => nativeImage.createFromPath(store.resolveImage(t.id, f));
+  assert.strictEqual(t.name, 'Typed Mock Test');
+  assert.deepStrictEqual(q.map((x) => x.status), ['correct', 'incorrect', 'skipped', 'skipped'], 'typed: status');
+  assert.deepStrictEqual(q.map((x) => x.yourAnswer), ['2', '3', null, null], 'typed: marked option');
+  assert.deepStrictEqual(q.map((x) => x.correctAnswer), ['2', '1', '13', '1, 3'], 'typed: correct answer');
+  assert.deepStrictEqual(q[1].options.map((o) => [o.label, o.text, o.selected, o.correct]), [['1', 'one', false, true], ['2', 'two', false, false], ['3', 'three', true, false], ['4', 'four', false, false]]);
+  assert.deepStrictEqual(q.map((x) => x.subject), ['Physics', 'Chemistry', 'Mathematics', 'Chemistry'], 'typed: subjects matched by the question text');
+  assert.ok(q.every((x) => x.chapter === x.subject + ' typed chapter'), 'typed: chapters');
+  assert.ok(/speed v of a made-up trolley is found from distance d and/.test(q[0].questionText), 'typed: each formula read once');
+  for (const x of q) {
+    assert.ok(x.images.questionShot && !pic(x.images.questionShot).isEmpty(), `typed: question picture q${x.n}`);
+    assert.strictEqual(x.images.solutionShots.length, 1, `typed: solution picture q${x.n}`);
+  }
+  assert.ok(/^\(2\) Errors add up.*Δv\/v = Δd\/d/.test(q[0].solutionText), 'typed: own solution with its formulas');
+  const [s1, s2, s3] = q.map((x) => pic(x.images.solutionShots[0]).getSize());
+  assert.ok(s2.height > s1.height + 100, 'typed: figure inside the solution is in the picture');
+  assert.ok(s3.height > 3000, 'typed: the whole of a long solution is saved');
+  // The page paints the right option green; the saved question must not give it away.
+  const bmp = pic(q[0].images.questionShot).toBitmap();
+  let green = 0; for (let i = 0; i < bmp.length; i += 4) if (bmp[i + 1] > 200 && bmp[i] < 80 && bmp[i + 2] < 80) green++;
+  assert.strictEqual(green, 0, 'typed: right option not highlighted in the question picture');
+  await js(`location.hash = '#/test/${t.id}/q/1'`); await sleep(900);
+  assert.strictEqual(await js(`document.querySelectorAll('#sol .sol-body img').length`), 1, 'typed: solution shown');
+  fs.writeFileSync(path.join(out, 'question-typed.png'), (await win.webContents.capturePage()).toPNG());
+  assert.deepStrictEqual(await js(`(() => { const q = ${JSON.stringify({ type: q[1].type, correctAnswer: q[1].correctAnswer, options: q[1].options })}; const d = document.createElement('div'); d.innerHTML = markRowHtml(q, ''); return [[...d.querySelectorAll('.markopt')].map((b) => b.textContent).join(''), gradeAnswer(q, 'A'), gradeAnswer(q, 'C'), shownAnswer(q, 'C')]; })()`), ['1234', 'correct', 'incorrect', '3'], 'typed: attempts use the option numbers');
+  // In an attempt, the number keys mark numbered options.
+  await win.webContents.executeJavaScript(`document.querySelector('.qnav a.ghost').click()`); await sleep(700);
+  await js(`document.querySelector('[data-new-attempt]').click()`); await sleep(300);
+  await js(`document.getElementById('at-go').click()`); await sleep(1200);
+  await js(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true }))`); await sleep(500);
+  assert.strictEqual(store.getTest(t.id).attempts[0].answers[1], 'B', 'typed: key 2 marks option 2');
+  assert.strictEqual(await js(`document.querySelector('.markopt.on').textContent`), '2');
+  fs.writeFileSync(path.join(out, 'attempt-typed.png'), (await win.webContents.capturePage()).toPNG());
+  console.log(`✓ typed questions, options and solutions imported (${Math.round((Date.now() - t0) / 1000)}s)`);
+}
+
 module.exports = async function e2e({ importer, store, getWin }) {
   const out = path.join(__dirname, 'output');
   fs.mkdirSync(out, { recursive: true });
@@ -535,6 +578,7 @@ module.exports = async function e2e({ importer, store, getWin }) {
       fs.writeFileSync(path.join(out, 'question-no-solution.png'), (await win.webContents.capturePage()).toPNG());
       console.log(`✓ import without solutions works (${Math.round((Date.now() - t0) / 1000)}s)`);
     }
+    await typedChecks({ importer, store, win, out });
     console.log('Screenshots in', out);
   } catch (e) {
     console.error('✗ E2E FAILED:', e);

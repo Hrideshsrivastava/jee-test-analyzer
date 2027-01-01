@@ -10,12 +10,13 @@ through each question and record what went wrong.
 The solution is imported with each question. The app gives every question up to 15 seconds for its
 solution to load (it moves on as soon as it's there), scrolls to it and opens a "View solution"
 toggle if there is one. If the page never shows it, the solution image is taken from the page's
-own data; a solution written as text or formulas is saved as a screenshot. Press **S** on a
+own data; a solution written as text or formulas is saved as a screenshot. Tests whose questions are typed
+instead of images work too: each question with its options, and its whole solution, is saved as a picture. Press **S** on a
 question to show or hide it. Untick **Load solutions** on the import page for a faster import;
 the Solution section then stays empty.
 
 - **One question at a time.** Each question is shown on its own, with what you marked next to the correct answer. A wrong answer is highlighted in red, and for option questions the options A–D show which one you picked and which one was right.
-- **Attempts (timed retakes):** open a test and click **▶ New attempt**, choose how long (3 hours by default), and retake the paper on the same question page with a countdown on top. The app stays full screen until the time ends or you press **End attempt** (system keys such as Ctrl+Alt+Del always work, and the clock keeps running if you close or restart the app). The question list stays pinned on the right (**📌 Unpin** hides it). Mark answers with the buttons or the keys **A**–**D**. The correct answer and solution stay hidden until you press **S**; what you marked before stays hidden until you press **M**.
+- **Attempts (timed retakes):** open a test and click **▶ New attempt**, choose how long (3 hours by default), and retake the paper on the same question page with a countdown on top. The app stays full screen until the time ends or you press **End attempt** (system keys such as Ctrl+Alt+Del always work, and the clock keeps running if you close or restart the app). The question list stays pinned on the right (**📌 Unpin** hides it). Mark answers with the buttons or the keys **A**–**D** (**1**–**4** when the options are numbered). The correct answer and solution stay hidden until you press **S**; what you marked before stays hidden until you press **M**.
 - **Progress across attempts:** the original test is Attempt 1. A question counts as done once it was right in any attempt, and is counted once, so 5 right in the test and 2 more in the next attempt show as 7. The list of attempts shows only how many questions you analysed in each one (marked an answer, opened the solution, or wrote an analysis). Each attempt's own page has its marks and every question coloured by result; **Combined** shows where you stand overall. Marks use the paper's own marking (+4 / −1 if it can't be read from the test).
 - **Arrange the question page your way:** on a wide window the question, the solution and *My screenshots & images* are panels. Drag one by its title bar and drop it at an edge or corner to snap it there (the other two fill the rest), or drop it on another panel to swap them. Drag any edge, or the gap between two panels, to resize; double-click a title bar to fill the space. **▦ Layout** has ready-made arrangements. Your layout stays the same on every question and after restarting until you change it.
 - **Question drawer:** on a question page, move the mouse to the right edge (or press Q) and a panel slides in with every question number coloured by status. Filter by subject, chapter, topic, difficulty and status (All / Correct / Incorrect / Skipped / Review, with counts); Prev/Next then walk only through those questions.
@@ -130,7 +131,7 @@ npm run fixture
 ```
 
 `npm test` runs the end-to-end test (Linux needs `xvfb`); screenshots go to `test/output/`.
-`npm run fixture` serves the fake page at http://localhost:4567/solutions so you can try an import without an account.
+`npm run fixture` serves the fake page at http://localhost:4567/solutions (or `/typed`, with typed questions and formulas) so you can try an import without an account.
 
 ```bash
 npm run dist
@@ -163,6 +164,7 @@ All page-specific selectors are at the top of `src/scraper/page-reader.js`:
 | Question list | `#solutionItem-N button[aria-label="Question N, Status"]` |
 | Current question area | `#questionDescriptionSection` |
 | Question / solution image | `img[alt^="Question"]`, `img[alt^="Solution"]` |
+| Typed questions and solutions | `[class*="htmlContent"]`, options `#solution-question-option-N` |
 | Status, answers | `#solution-status-result`, `#solution-question-correct-answer-label`, `#solution-question-input-box` |
 | Marks / type / topic | the rounded chips in the question header |
 

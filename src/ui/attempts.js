@@ -18,6 +18,9 @@ const optionLetters = (q) => {
   const n = Math.max(4, ...(correctLetters(q) || []).map((l) => l.charCodeAt(0) - 64));
   return Array.from({ length: n }, (_, i) => String.fromCharCode(65 + i));
 };
+// Tests whose options are numbered (1)-(4) on the page show those numbers; marks are stored as letters.
+const optLabel = (q, l) => { const o = q.options?.[l.charCodeAt(0) - 65]?.label; return o && /^\d$/.test(o) ? o : l; };
+const shownAnswer = (q, ans) => (isNumericQ(q) ? String(ans) : ans.split(',').map((l) => optLabel(q, l)).join(', '));
 function numericRange(v) {
   const s = String(v || '').replace(/−/g, '-').trim();
   const num = '-?(?:\\d+\\.?\\d*|\\.\\d+)';
@@ -243,7 +246,7 @@ function markRowHtml(q, ans) {
   const hint = isNumericQ(q) ? '' : isMultiQ(q) ? 'one or more' : '';
   return `<div class="markrow" id="markrow"><b>Mark${hint ? ` <span class="muted small">(${hint})</span>` : ''}</b>${isNumericQ(q)
     ? `<input id="mark-num" type="text" inputmode="decimal" autocomplete="off" placeholder="Type your answer" value="${esc(ans || '')}">`
-    : optionLetters(q).map((l) => `<button class="markopt" data-l="${l}" aria-pressed="false">${l}</button>`).join('')}
+    : optionLetters(q).map((l) => `<button class="markopt" data-l="${l}" aria-pressed="false">${esc(optLabel(q, l))}</button>`).join('')}
     <button class="btn sm" id="mark-clear">Clear</button><span id="mark-verdict"></span></div>`;
 }
 /** Handles marking plus the S (answer and solution) and M (earlier marking) reveals. */
@@ -320,7 +323,7 @@ function earlierMarksHtml(t, q) {
   if (!list.length) return '';
   return `<div class="earlier only-mine"><span class="muted small">Later attempts</span>${list.map((a) => {
     const g = gradeAnswer(q, a.answers[q.n]);
-    return `<span class="em ${g}">Attempt ${attemptNo(t, a.id)}: <b>${esc((a.answers[q.n] || 'not marked').replace(/,/g, ', '))}</b>${g === 'correct' ? ' ✓' : g === 'incorrect' ? ' ✗' : ''}</span>`;
+    return `<span class="em ${g}">Attempt ${attemptNo(t, a.id)}: <b>${esc(a.answers[q.n] ? shownAnswer(q, a.answers[q.n]) : 'not marked')}</b>${g === 'correct' ? ' ✓' : g === 'incorrect' ? ' ✗' : ''}</span>`;
   }).join('')}</div>`;
 }
 

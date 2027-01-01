@@ -34,6 +34,32 @@ function imageKey(url) {
   return String(url).split('?')[0].split('/').pop().toLowerCase();
 }
 
+/**
+ * Letters and digits of a question's wording, without formulas or HTML, so the same question can be
+ * recognised on the page and in the page's data (typed questions have no image to match by).
+ */
+function textKey(s) {
+  return String(s || '').slice(0, 20000)
+    .replace(/<(math|script|style)\b[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$|\$[^$]*\$/g, ' ')
+    .replace(/<[^>]*>/g, ' ').replace(/&#?\w+;/g, ' ')
+    .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '').slice(0, 600);
+}
+
+/** Looks up a question by its wording: the exact text, or a long opening only one question has. */
+class TextIndex {
+  constructor() { this.exact = new Map(); this.start = new Map(); }
+  add(key, value) {
+    if (key.length < 12) return;
+    if (!this.exact.has(key)) this.exact.set(key, value);
+    if (key.length >= 60) { const p = key.slice(0, 60); this.start.set(p, this.start.has(p) && this.start.get(p) !== value ? null : value); }
+  }
+  get(key) {
+    if (!key || key.length < 12) return undefined;
+    return this.exact.get(key) ?? (key.length >= 60 ? this.start.get(key.slice(0, 60)) ?? undefined : undefined);
+  }
+}
+
 /** Build { id -> readable name } from every object that has both an id and a name. */
 function buildDictionary(payloads) {
   const dict = new Map();
@@ -103,16 +129,18 @@ function inspect(ancestors, dict) {
 
 /**
  * @param {Array<any>} payloads  parsed JSON bodies captured during import
- * @param {Array<{number:number, imageKeys:string[]}>} questions
+ * @param {Array<{number:number, imageKeys:string[], textKey?:string}>} questions
  * @returns {Map<number, {subject?:string, chapter?:string, topic?:string, section?:string}>}
  */
 function findQuestionMeta(payloads, questions) {
   const want = new Map();
   for (const q of questions) for (const k of q.imageKeys) want.set(k, q.number);
+  const byText = new TextIndex();
+  for (const q of questions) if (q.textKey) byText.add(q.textKey, q.number);
   const result = new Map();
-  if (!want.size) return result;
+  const target = new Set([...want.values(), ...byText.exact.values()]).size;
+  if (!target) return result;
   const dict = buildDictionary(payloads);
-  const target = new Set(want.values()).size;
 
   function walk(node, ancestors, depth) {
     if (depth > 60 || result.size === target) return;
@@ -122,6 +150,9 @@ function findQuestionMeta(payloads, questions) {
       if (key && want.has(key)) {
         const n = want.get(key);
         if (!result.has(n)) result.set(n, inspect(ancestors, dict));
+      } else if (byText.exact.size && node.length >= 12) {
+        const n = byText.get(textKey(node));
+        if (n !== undefined && !result.has(n)) result.set(n, inspect(ancestors, dict));
       }
       return;
     }
@@ -173,7 +204,7 @@ function findTestName(payloads) {
  */
 function applyMeta(test, payloads) {
   const qs = test.questions;
-  const meta = findQuestionMeta(payloads, qs.map((q) => ({ number: q.n, imageKeys: (q.sources?.question || []).map(imageKey) })));
+  const meta = findQuestionMeta(payloads, qs.map((q) => ({ number: q.n, imageKeys: (q.sources?.question || []).map(imageKey), textKey: q.sources?.questionKey })));
   const bad = (v) => !v || isIdLike(v) || isSlug(v);
   const placeholder = new Map();
   let subjects = 0, chapters = 0;
@@ -200,4 +231,4 @@ function applyMeta(test, payloads) {
   return { subjects, chapters, placeholders: placeholder.size, total: qs.length };
 }
 
-module.exports = { imageKey, findQuestionMeta, findTestName, applyMeta, isIdLike, isSlug, buildDictionary };
+module.exports = { imageKey, textKey, TextIndex, findQuestionMeta, findTestName, applyMeta, isIdLike, isSlug, buildDictionary };

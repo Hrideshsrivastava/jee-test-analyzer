@@ -821,6 +821,7 @@ async function viewQuestion(id, nStr, run = null) {
     else if (e.key.toLowerCase() === 'q') drawer.toggle();
     else if (att && e.key.toLowerCase() === 'm') att.toggleMine();
     else if (att && /^[a-j]$/i.test(e.key)) att.pick(e.key.toUpperCase());
+    else if (att && /^[1-9]$/.test(e.key) && optLabel(q, String.fromCharCode(64 + +e.key)) === e.key) att.pick(String.fromCharCode(64 + +e.key)); // numbered options
     else if (e.key === 'Escape') drawer.close(true);
   };
   document.addEventListener('keydown', onKey);
